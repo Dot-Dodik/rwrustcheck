@@ -355,4 +355,51 @@ Hostname: srv-pull-01
         assert_eq!(down_res[0].service_name, None);
         assert_eq!(down_res[0].state, 1);
     }
+
+    #[tokio::test]
+    async fn cmk_agent_pull_detects_open_socket_tls_16_banner_without_timeout() {
+        use crate::cmk_agent::pull_cmk_agent;
+        use std::time::Instant;
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let server_task = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            sock.write_all(b"16").await.unwrap();
+            sock.flush().await.unwrap();
+            // Keep socket open just like cmkagent-rust waiting for a TLS ClientHello.
+            let _ = done_rx.await;
+        });
+
+        let started = Instant::now();
+        let res = pull_cmk_agent(
+            "srv-mtls-open",
+            addr,
+            Duration::from_secs(3),
+            Some(180),
+            Utc::now(),
+        )
+        .await;
+        let elapsed = started.elapsed();
+        let _ = done_tx.send(());
+        server_task.await.unwrap();
+
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "expected immediate TLS '16' banner detection, took {elapsed:?}"
+        );
+        assert!(res
+            .iter()
+            .any(|c| c.service_name.is_none() && c.state == 0));
+        let agent_svc = res
+            .iter()
+            .find(|c| c.service_name.as_deref() == Some("Check_MK_Agent"))
+            .unwrap();
+        assert_eq!(agent_svc.state, 2);
+        assert!(agent_svc.summary.contains("'16' banner"));
+    }
 }

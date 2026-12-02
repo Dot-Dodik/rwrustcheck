@@ -90,6 +90,11 @@ button.ghost { background: transparent; }
   background: var(--cmk-ok);
   display: inline-block;
 }
+.brand-logo {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
 
 /* Main Workspace Layout */
 .layout {
@@ -352,6 +357,10 @@ table.cmk-table tr:hover td {
   padding: 2px 5px;
   font-size: 11px;
   margin-right: 2px;
+}
+.icon-btn-danger:hover {
+  border-color: var(--cmk-crit);
+  color: var(--cmk-crit);
 }
 
 /* Modal & Graph Drawer */

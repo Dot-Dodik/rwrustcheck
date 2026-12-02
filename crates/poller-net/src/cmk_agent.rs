@@ -68,10 +68,30 @@ pub async fn pull_cmk_agent(
 }
 
 async fn read_agent_stream(addr: SocketAddr) -> Result<Vec<u8>, std::io::Error> {
-    let stream = TcpStream::connect(addr).await?;
-    let mut limited = stream.take((MAX_AGENT_PAYLOAD_BYTES + 1) as u64);
+    let mut stream = TcpStream::connect(addr).await?;
     let mut buf = Vec::with_capacity(4096);
-    limited.read_to_end(&mut buf).await?;
+    let mut chunk = [0u8; 1024];
+
+    // Checkmk 2.x mTLS agents write the 2-byte "16" header and then wait for a TLS
+    // ClientHello without closing the socket. Inspect the first >=2 bytes immediately so we
+    // surface the TLS diagnostic without waiting for the full pull timeout.
+    while buf.len() < CHECKMK_TLS_WIRE_PREFIX.len() {
+        let n = stream.read(&mut chunk).await?;
+        if n == 0 {
+            return Ok(buf);
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+
+    if buf.starts_with(CHECKMK_TLS_WIRE_PREFIX) {
+        return Ok(buf);
+    }
+
+    let remaining = (MAX_AGENT_PAYLOAD_BYTES + 1).saturating_sub(buf.len());
+    if remaining > 0 {
+        let mut limited = stream.take(remaining as u64);
+        limited.read_to_end(&mut buf).await?;
+    }
     Ok(buf)
 }
 

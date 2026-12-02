@@ -257,7 +257,7 @@ async fn poll_single_host(
                 let Ok(_permit) = icmp_sem.acquire().await else {
                     return;
                 };
-                let pull_timeout = ping_timeout.max(Duration::from_secs(5));
+                let pull_timeout = ping_timeout.max(Duration::from_secs(15));
                 pull_cmk_agent(host_id, addr, pull_timeout, ttl_sec, now).await
             }
             None => vec![CheckResult {

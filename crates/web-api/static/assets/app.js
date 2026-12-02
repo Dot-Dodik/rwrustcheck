@@ -87,6 +87,10 @@ function svcPill(code) {
   }
 }
 
+function brandLogoSvg(size = 22) {
+  return `<svg class="brand-logo" width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#11161d" stroke="#2f3d4f" stroke-width="1.5"/><path d="M16 4L6 8.2v7.3c0 6.1 4.2 11.4 10 12.8 5.8-1.4 10-6.7 10-12.8V8.2L16 4z" fill="#13d389" fill-opacity="0.18" stroke="#13d389" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 16h4l2-4.5 3 9 2-4.5h4" fill="none" stroke="#13d389" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
 function modeBadge(mode) {
   if (!mode) return "";
   if (mode === "FALLBACK VPN") return `<span class="badge badge-fallback">FALLBACK VPN</span>`;
@@ -315,7 +319,7 @@ function renderLogin() {
   return `
     <div class="login-shell">
       <form class="login-card" id="login-form">
-        <h1><span class="brand-dot"></span> RustMon</h1>
+        <h1>${brandLogoSvg(26)} RustMon</h1>
         <p class="muted" style="margin:0 0 16px">Checkmk-Parity Multi-Branch Monitoring</p>
         ${state.globalError ? `<div class="error-banner"><span>${esc(state.globalError)}</span></div>` : ""}
         <div class="form-row">
@@ -396,6 +400,7 @@ function renderHostTable(rows) {
               ${canAck() ? `<button class="icon-btn" data-ack-host="${esc(h.id)}" title="Ack">✓</button>` : ""}
               ${canAck() ? `<button class="icon-btn" data-dt-host="${esc(h.id)}" title="Downtime">🕒</button>` : ""}
               ${canAck() ? `<button class="icon-btn" data-force-host="${esc(h.id)}" title="Force Check">↻</button>` : ""}
+              ${canHostSetup() ? `<button class="icon-btn icon-btn-danger" data-del-host="${esc(h.id)}" data-del-host-name="${esc(h.display_name)}" title="Hapus Host">🗑</button>` : ""}
             </td>
           </tr>`).join("")}
         </tbody>
@@ -803,7 +808,7 @@ function render() {
     <div class="layout ${state.sidebarCollapsed ? "collapsed" : ""}">
       <aside class="sidebar">
         <div class="brand-row">
-          <div class="brand-title"><span class="brand-dot"></span><span class="sidebar-hide">RustMon</span></div>
+          <div class="brand-title">${brandLogoSvg(22)}<span class="sidebar-hide">RustMon</span></div>
           <button id="toggle-sidebar" class="ghost" title="Toggle Sidebar">☰</button>
         </div>
         <div id="sidebar-tactical" class="snapin sidebar-hide">${renderTacticalSnapin()}</div>
@@ -980,6 +985,20 @@ function bindEvents() {
     b.onclick = async () => {
       await api(`/api/v1/setup/tokens/${b.getAttribute("data-del-tok")}`, { method: "DELETE" });
       loadViewData(true);
+    };
+  });
+  document.querySelectorAll("[data-del-host]").forEach((b) => {
+    b.onclick = async () => {
+      const id = b.getAttribute("data-del-host");
+      const name = b.getAttribute("data-del-host-name") || id;
+      if (!window.confirm(`Hapus host "${name}" (${id})?`)) return;
+      try {
+        await api(`/api/v1/setup/hosts/${encodeURIComponent(id)}`, { method: "DELETE" });
+        await loadViewData(true);
+      } catch (err) {
+        state.globalError = err.message;
+        render();
+      }
     };
   });
 
