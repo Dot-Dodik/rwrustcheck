@@ -3,6 +3,8 @@ const state = {
   theme: localStorage.getItem("rustmon_theme") || "dark",
   sidebarCollapsed: false,
   view: "dashboard",
+  selectedHostId: null,
+  selectedHostName: null,
   searchQuery: "",
   sseConnected: false,
   sseSource: null,
@@ -216,6 +218,8 @@ async function loadViewData(showLoading = true) {
     } else if (state.view === "services" || state.view === "service_problems") {
       const uh = state.view === "service_problems" ? "true" : "false";
       state.services = await api(`/api/v1/monitor/services?unhandled_only=${uh}&q=${q}`);
+    } else if (state.view === "host_services") {
+      state.services = await api(`/api/v1/monitor/services?host_id=${encodeURIComponent(state.selectedHostId || "")}&q=${q}`);
     } else if (state.view === "branches") {
       state.branches = await api("/api/v1/monitor/branches/failover");
     } else if (state.view === "downtimes") {
@@ -386,7 +390,7 @@ function renderHostTable(rows) {
         <tbody>
           ${rows.map((h) => `<tr>
             <td>${hostPill(h.state)}</td>
-            <td><strong>${esc(h.display_name)}</strong><div class="muted" style="font-size:10px">${esc(h.id)} • ${esc(h.folder_path || h.folder_id)}</div></td>
+            <td><a href="#" class="host-link" data-open-host="${esc(h.id)}" data-open-host-name="${esc(h.display_name)}" title="Lihat services host ini"><strong>${esc(h.display_name)}</strong></a><div class="muted" style="font-size:10px">${esc(h.id)} • ${esc(h.folder_path || h.folder_id)}</div></td>
             <td>${esc(h.ip_address || "-")}<div class="muted" style="font-size:10px">${esc(h.host_type)}</div></td>
             <td>
               ${modeBadge(h.mode_badge)}
@@ -397,6 +401,7 @@ function renderHostTable(rows) {
             <td>${esc(h.summary)}</td>
             <td>${relAge(h.last_seen_utc)}</td>
             <td style="white-space:nowrap">
+              <button class="icon-btn" data-open-host="${esc(h.id)}" data-open-host-name="${esc(h.display_name)}" title="Services">⚙</button>
               ${canAck() ? `<button class="icon-btn" data-ack-host="${esc(h.id)}" title="Ack">✓</button>` : ""}
               ${canAck() ? `<button class="icon-btn" data-dt-host="${esc(h.id)}" title="Downtime">🕒</button>` : ""}
               ${canAck() ? `<button class="icon-btn" data-force-host="${esc(h.id)}" title="Force Check">↻</button>` : ""}
@@ -434,6 +439,17 @@ function renderBody() {
     case "services":
     case "service_problems":
       return `<div class="toolbar"><strong>${state.view === "service_problems" ? "Service Problems (Unhandled)" : "All Services"} (${state.services.length})</strong></div>${renderServiceTable(state.services)}`;
+
+    case "host_services":
+      return `
+        <div class="toolbar">
+          <div style="display:flex;align-items:center;gap:8px">
+            <button class="ghost" data-nav="hosts">← All Hosts</button>
+            <strong>Services of host ${esc(state.selectedHostName || state.selectedHostId || "")} (${state.services.length})</strong>
+          </div>
+          ${canAck() && state.selectedHostId ? `<button class="primary" data-force-host="${esc(state.selectedHostId)}">↻ Force Check</button>` : ""}
+        </div>
+        ${renderServiceTable(state.services)}`;
 
     case "branches":
       return `
@@ -884,6 +900,16 @@ function bindEvents() {
   document.querySelectorAll("[data-nav]").forEach((el) => {
     el.onclick = () => {
       state.view = el.getAttribute("data-nav");
+      loadViewData(true);
+    };
+  });
+
+  document.querySelectorAll("[data-open-host]").forEach((el) => {
+    el.onclick = (ev) => {
+      ev.preventDefault();
+      state.selectedHostId = el.getAttribute("data-open-host");
+      state.selectedHostName = el.getAttribute("data-open-host-name") || state.selectedHostId;
+      state.view = "host_services";
       loadViewData(true);
     };
   });

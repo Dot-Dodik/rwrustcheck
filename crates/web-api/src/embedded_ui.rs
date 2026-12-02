@@ -43,17 +43,12 @@ pub async fn serve_embedded_ui(uri: Uri) -> Response {
         .into_response()
 }
 
-fn asset_response(path: &str, mime: &'static str, bytes: &'static [u8]) -> Response {
-    let cache = if path == "index.html" {
-        "no-cache"
-    } else {
-        "public, max-age=3600"
-    };
+fn asset_response(_path: &str, mime: &'static str, bytes: &'static [u8]) -> Response {
     (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, mime),
-            (header::CACHE_CONTROL, cache),
+            (header::CACHE_CONTROL, "no-cache, must-revalidate"),
         ],
         bytes,
     )

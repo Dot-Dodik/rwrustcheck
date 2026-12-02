@@ -362,6 +362,14 @@ table.cmk-table tr:hover td {
   border-color: var(--cmk-crit);
   color: var(--cmk-crit);
 }
+.host-link {
+  color: var(--text-main);
+  text-decoration: none;
+}
+.host-link:hover {
+  color: var(--cmk-ok);
+  text-decoration: underline;
+}
 
 /* Modal & Graph Drawer */
 .backdrop {
