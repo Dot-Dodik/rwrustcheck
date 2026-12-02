@@ -1,0 +1,60 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/shared-proto",
+    "crates/storage",
+    "crates/state-engine",
+    "crates/ingest-push",
+    "crates/poller-snmp",
+    "crates/poller-net",
+    "crates/notifier",
+    "crates/web-api",
+    "crates/server",
+    "crates/proxy",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+argon2 = "0.5"
+axum = { version = "0.7", features = ["macros"] }
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+crc = "3.4"
+dashmap = "6"
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+hex = "0.4"
+hmac = "0.12"
+http = "1"
+jsonwebtoken = "9"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
+md-5 = "0.10"
+rand = "0.8"
+regex-automata = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ring = "0.17"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha1 = "0.10"
+sha2 = "0.10"
+socket2 = "0.6"
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "macros", "migrate", "chrono"] }
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net", "io-util"] }
+tower = "0.5"
+tracing = "0.1"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

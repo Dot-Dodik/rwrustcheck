@@ -1,0 +1,137 @@
+id: ruijie-switch-poe
+name: "Ruijie Managed & PoE Switch"
+vendor: ruijie
+snmp_version_default: "2c"
+poll_timeout_ms: 4000
+
+checks:
+  - id: uptime
+    service_name: "Uptime"
+    kind: scalar
+    oid: "1.3.6.1.2.1.1.3.0"
+    value_type: timeticks_sec
+    metric_key: uptime_sec
+    unit: "s"
+    thresholds:
+      crit_below: 300
+
+  - id: cpu_switch
+    service_name: "CPU_Utilization"
+    kind: scalar
+    oid: "1.3.6.1.4.1.4881.1.1.10.2.36.1.1.2.0"
+    optional: true
+    metric_key: cpu_pct
+    unit: "%"
+    thresholds:
+      warn_above: 80
+      crit_above: 95
+
+  - id: memory_switch
+    service_name: "Memory_Utilization"
+    kind: table_aggregate
+    oid: "1.3.6.1.4.1.4881.1.1.10.2.35.1.1.1.3"
+    aggregate: max
+    optional: true
+    metric_key: mem_pct
+    unit: "%"
+    thresholds:
+      warn_above: 85
+      crit_above: 95
+
+  # RFC 3621 POWER-ETHERNET-MIB — Total PoE Chassis Budget & Pemakaian
+  - id: poe_main_budget
+    service_name_template: "PoE_Budget_Unit_{{index}}"
+    kind: table
+    optional: true
+    columns:
+      budget_w: "1.3.6.1.2.1.105.1.3.1.1.2"      # pethMainPsePower (Watt)
+      oper_status: "1.3.6.1.2.1.105.1.3.1.1.3"   # 1=on, 2=off, 3=faulty
+      consumed_w: "1.3.6.1.2.1.105.1.3.1.1.4"    # pethMainPseConsumptionPower (Watt)
+    computed_ratio:
+      numerator: consumed_w
+      denominator: budget_w
+      metric_key: poe_used_pct
+      unit: "%"
+      thresholds:
+        warn_above: 80
+        crit_above: 92
+    state_from_enum:
+      column: oper_status
+      map:
+        1: OK
+        2: WARN
+        3: CRIT
+      default: UNKNOWN
+    metrics:
+      - key: poe_consumed_w
+        column: consumed_w
+        value_type: gauge
+        unit: "W"
+      - key: poe_budget_w
+        column: budget_w
+        value_type: gauge
+        unit: "W"
+
+  # RFC 3621 — Status PoE Per Port (deteksi fault / overload)
+  - id: poe_ports
+    service_name_template: "PoE_Port_{{index}}"
+    kind: table
+    optional: true
+    filters:
+      include_only_values:
+        column: admin_enable
+        values: [1] # Hanya port dengan PoE diaktifkan
+    columns:
+      admin_enable: "1.3.6.1.2.1.105.1.1.1.3"     # 1=true, 2=false
+      detect_status: "1.3.6.1.2.1.105.1.1.1.6"    # 1=disabled, 2=searching, 3=delivering, 4=fault, 6=otherFault
+    state_from_enum:
+      column: detect_status
+      map:
+        1: OK
+        2: OK     # Searching (tidak ada PD terpasang)
+        3: OK     # Delivering power normal
+        4: CRIT   # PoE Fault / Overload
+        5: WARN   # Test
+        6: CRIT   # Other Fault
+      default: UNKNOWN
+
+  # Port Switch (Trafik & Error)
+  - id: switch_ports
+    service_name_template: "Port_{{name}}"
+    kind: table
+    filters:
+      exclude_if_admin_down: true
+      exclude_name_regex: "^(Null|VLAN|lo|Stack)"
+    columns:
+      name: "1.3.6.1.2.1.31.1.1.1.1"
+      alias: "1.3.6.1.2.1.31.1.1.1.18"
+      admin_status: "1.3.6.1.2.1.2.2.1.7"
+      oper_status: "1.3.6.1.2.1.2.2.1.8"
+      speed_mbps: "1.3.6.1.2.1.31.1.1.1.15"
+      in_octets: "1.3.6.1.2.1.31.1.1.1.6"
+      out_octets: "1.3.6.1.2.1.31.1.1.1.10"
+      in_errors: "1.3.6.1.2.1.2.2.1.14"
+      out_errors: "1.3.6.1.2.1.2.2.1.20"
+    # Catatan: Port akses user biasa dapat di-override via Rule agar oper_status=down tidak jadi CRIT
+    state_from_enum:
+      column: oper_status
+      map:
+        1: OK
+        2: WARN
+      default: UNKNOWN
+    metrics:
+      - key: in_bps
+        column: in_octets
+        value_type: counter64_rate
+        multiplier: 8
+        unit: "bps"
+      - key: out_bps
+        column: out_octets
+        value_type: counter64_rate
+        multiplier: 8
+        unit: "bps"
+      - key: err_in_rate
+        column: in_errors
+        value_type: counter32_rate
+        unit: "err/s"
+        thresholds: { warn_above: 1, crit_above: 10 }

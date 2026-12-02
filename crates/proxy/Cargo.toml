@@ -1,0 +1,30 @@
+[package]
+name = "proxy"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "rustmon-proxy"
+path = "src/main.rs"
+
+[dependencies]
+chrono.workspace = true
+poller-net = { path = "../poller-net" }
+poller-snmp = { path = "../poller-snmp" }
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+shared-proto = { path = "../shared-proto" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+ingest-push = { path = "../ingest-push" }
+state-engine = { path = "../state-engine" }
+storage = { path = "../storage" }

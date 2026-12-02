@@ -1,0 +1,22 @@
+[package]
+name = "poller-snmp"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+dashmap.workspace = true
+hmac.workspace = true
+md-5.workspace = true
+rand.workspace = true
+regex-automata.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+shared-proto = { path = "../shared-proto" }
+thiserror.workspace = true
+tokio.workspace = true

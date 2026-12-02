@@ -1,0 +1,37 @@
+# Rust build artifacts
+/target/
+**/target/
+**/*.rs.bk
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Databases & runtime data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+
+# Archives, logs, backups, and certificates/keys
+*.tar.gz
+*.zip
+*.log
+*.bak
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Web UI dependencies & intermediate build output (crates/web-api/static stays tracked for offline cargo builds)
+web-ui/node_modules/
+web-ui/dist/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

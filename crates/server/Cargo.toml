@@ -1,0 +1,36 @@
+[package]
+name = "server"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "rustmon-server"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+hex.workspace = true
+ingest-push = { path = "../ingest-push" }
+notifier = { path = "../notifier" }
+poller-net = { path = "../poller-net" }
+poller-snmp = { path = "../poller-snmp" }
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+shared-proto = { path = "../shared-proto" }
+sqlx.workspace = true
+state-engine = { path = "../state-engine" }
+storage = { path = "../storage" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+web-api = { path = "../web-api" }
+
+[dev-dependencies]
+reqwest.workspace = true
+tower.workspace = true

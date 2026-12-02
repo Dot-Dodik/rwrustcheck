@@ -1,0 +1,59 @@
+id: printer-generic
+name: "Network Printer (RFC 3805 Printer-MIB)"
+vendor: generic
+snmp_version_default: "2c"
+poll_timeout_ms: 4000
+
+checks:
+  - id: printer_status
+    service_name: "Printer_Status"
+    kind: scalar
+    oid: "1.3.6.1.2.1.25.3.5.1.1.1" # hrPrinterStatus
+    state_from_enum:
+      map:
+        3: OK    # idle
+        4: OK    # printing
+        5: OK    # warmup
+        1: WARN  # other
+        2: UNKNOWN
+      default: WARN
+
+  - id: printer_error_flags
+    service_name: "Printer_Alerts"
+    kind: scalar
+    oid: "1.3.6.1.2.1.25.3.5.1.2.1" # hrPrinterDetectedErrorState (bitmask RFC 2790)
+    value_type: bitmask
+    optional: true
+    bitmask_rules:
+      - { bit: 0, label: "Low Paper", state: WARN }
+      - { bit: 1, label: "No Paper", state: CRIT }
+      - { bit: 2, label: "Low Toner", state: WARN }
+      - { bit: 3, label: "No Toner", state: CRIT }
+      - { bit: 4, label: "Door Open", state: CRIT }
+      - { bit: 5, label: "Paper Jam", state: CRIT }
+      - { bit: 6, label: "Offline", state: CRIT }
+      - { bit: 7, label: "Service Requested", state: WARN }
+
+  - id: total_pages
+    service_name: "Page_Counter"
+    kind: scalar
+    oid: "1.3.6.1.2.1.43.10.2.1.4.1.1" # prtMarkerLifeCount
+    optional: true
+    metric_key: pages_total
+    unit: "pages"
+
+  - id: supplies_toner
+    service_name_template: "Supply_{{name}}"
+    kind: table
+    optional: true
+    columns:
+      name: "1.3.6.1.2.1.43.11.1.1.6"      # prtMarkerSuppliesDescription
+      max_cap: "1.3.6.1.2.1.43.11.1.1.8"   # prtMarkerSuppliesMaxCapacity
+      level: "1.3.6.1.2.1.43.11.1.1.9"     # prtMarkerSuppliesLevel
+    # Aturan RFC 3805: level = -3 berarti "some remaining (OK)", -2 = unknown, >=0 = (level / max_cap) * 100
+    printer_supply_mode: true
+    metric_key: supply_pct
+    unit: "%"
+    thresholds:
+      warn_below: 15
+      crit_below: 5

@@ -1,0 +1,29 @@
+[package]
+name = "web-api"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+argon2.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+http.workspace = true
+jsonwebtoken.workspace = true
+poller-snmp = { path = "../poller-snmp" }
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+shared-proto = { path = "../shared-proto" }
+sqlx.workspace = true
+state-engine = { path = "../state-engine" }
+storage = { path = "../storage" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tower.workspace = true

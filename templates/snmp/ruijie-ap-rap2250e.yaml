@@ -1,0 +1,64 @@
+id: ruijie-ap-rap2250e
+name: "Ruijie Reyee AP RAP2250E"
+vendor: ruijie
+snmp_version_default: "2c"
+poll_timeout_ms: 3000
+
+checks:
+  - id: uptime
+    service_name: "Uptime"
+    kind: scalar
+    oid: "1.3.6.1.2.1.1.3.0"
+    value_type: timeticks_sec
+    metric_key: uptime_sec
+    unit: "s"
+    thresholds:
+      crit_below: 300
+
+  - id: sys_descr
+    service_name: "AP_System_Info"
+    kind: scalar
+    oid: "1.3.6.1.2.1.1.1.0"
+    value_type: string_info
+
+  - id: cpu_ap
+    service_name: "CPU_Utilization"
+    kind: scalar
+    oid: "1.3.6.1.4.1.4881.1.1.10.2.36.1.1.2.0"
+    fallback_table_avg_oid: "1.3.6.1.2.1.25.3.3.1.2"
+    optional: true
+    metric_key: cpu_pct
+    unit: "%"
+    thresholds:
+      warn_above: 85
+      crit_above: 95
+
+  - id: uplink_and_radio_if
+    service_name_template: "Interface_{{name}}"
+    kind: table
+    filters:
+      exclude_if_admin_down: true
+      exclude_name_regex: "^(lo|br-)"
+    columns:
+      name: "1.3.6.1.2.1.31.1.1.1.1"
+      oper_status: "1.3.6.1.2.1.2.2.1.8"
+      in_octets: "1.3.6.1.2.1.31.1.1.1.6"
+      out_octets: "1.3.6.1.2.1.31.1.1.1.10"
+      in_errors: "1.3.6.1.2.1.2.2.1.14"
+    state_from_enum:
+      column: oper_status
+      map:
+        1: OK
+        2: CRIT
+      default: WARN
+    metrics:
+      - key: in_bps
+        column: in_octets
+        value_type: counter64_rate
+        multiplier: 8
+        unit: "bps"
+      - key: out_bps
+        column: out_octets
+        value_type: counter64_rate
+        multiplier: 8
+        unit: "bps"
