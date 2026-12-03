@@ -41,13 +41,13 @@ Workspace ini menghasilkan dua binary utama:
 #### Catatan Khusus Mode Pull (`cmk_agent_pull`) & Multi-Site mTLS dengan `cmkagent-rust`
 
 - Pada konfigurasi host, field **IP Address** dapat diisi IP saja (misalnya `192.0.2.50`, otomatis memakai port `6556`) atau `IP:port` (misalnya `192.0.2.50:16556`).
-- Pastikan firewall di host target mengizinkan akses TCP `6556` dari IP `rustmon-server` (atau `rustmon-proxy`), serta port HTTPS receiver **`8000`** di server RustMon terbuka bila memakai mTLS.
+- Pastikan firewall di host target mengizinkan akses TCP `6556` dari IP `rustmon-server` (atau `rustmon-proxy`), serta port HTTPS receiver (default Compose **`8001`** untuk menghindari bentrok dengan port `8000` milik Checkmk) di server RustMon terbuka bila memakai mTLS.
 - **Mode mTLS Multi-Site (Direkomendasikan — Checkmk & RustMon berjalan bersamaan):**
-  RustMon menyediakan internal Root CA, HTTPS Agent Receiver Checkmk-kompatibel (`:8000` + `discover-receiver` di `:8080`), dan dukungan banner `"16"` + zlib. Anda **tidak perlu** menonaktifkan TLS di Checkmk; daftarkan saja RustMon sebagai site tambahan sekali dari Administrator Prompt/PowerShell di host target:
+  RustMon menyediakan internal Root CA, HTTPS Agent Receiver Checkmk-kompatibel (default port `:8001` via Docker Compose / `:8000` jika dijalankan langsung, plus `discover-receiver` di `:8080`), dan dukungan banner `"16"` + zlib. Anda **tidak perlu** menonaktifkan TLS di Checkmk; daftarkan saja RustMon sebagai site tambahan sekali dari Administrator Prompt/PowerShell di host target:
   ```powershell
-  "C:\Program Files\cmkagent\cmkagent.exe" register --server 192.0.2.10:8000 --site rustmon --user admin --hostname <HOST_ID> --trust-cert
+  "C:\Program Files\cmkagent\cmkagent.exe" register --server 192.0.2.10:8001 --site rustmon --user admin --hostname <HOST_ID> --trust-cert
   ```
-  *(Mendukung juga `--server 192.0.2.10:8080` via auto-discovery port `8000`, maupun otentikasi token via `/agent-receiver/register_existing_token`.)*
+  *(Mendukung juga `--server 192.0.2.10:8080` via auto-discovery port receiver aktif, maupun otentikasi token via `/agent-receiver/register_existing_token`.)*
 - **Mode Non-TLS (Opsional):** Jika host target sengaja tidak memakai TLS (`[tls] mode = "disabled"`), `central_poller` otomatis menarik data sebagai plain TCP `6556`. Jika agent mengirim banner `"16"` namun belum terdaftar di RustMon, host tetap `UP` dan service `Check_MK_Agent` berstatus `CRIT` beserta perintah registrasi di halaman service host.
 - **Memory & HW/SW Inventory:** Section `<<<mem>>>` otomatis menghasilkan service **`Memory`**, dan bagian hardware/software (`<<<win_os>>>`, `<<<win_system>>>`, `<<<win_bios>>>`, `<<<win_cpuinfo>>>`, `<<<win_disks>>>`, `<<<win_video>>>`, `<<<win_reg_uninstall>>>`, `<<<lnx_uname>>>`, `<<<lnx_packages>>>`) diekstrak ke service **`Check_MK_HW_SW_Inventory`** serta halaman **`📦 Inventory`** pada host terkait.
 

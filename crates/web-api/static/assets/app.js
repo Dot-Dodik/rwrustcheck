@@ -424,14 +424,14 @@ function renderTlsRegisterBanner(hostId, services) {
     return "";
   }
   const srvHost = window.location.hostname || "<IP_SERVER_RUSTMON>";
-  const cmd = `"C:\\Program Files\\cmkagent\\cmkagent.exe" register --server ${srvHost}:8000 --site rustmon --user admin --hostname ${hostId} --trust-cert`;
+  const cmd = `"C:\\Program Files\\cmkagent\\cmkagent.exe" register --server ${srvHost}:8001 --site rustmon --user admin --hostname ${hostId} --trust-cert`;
   return `
     <div class="tls-hint-box">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <strong>Agent aktif memakai TLS ("16" banner) — Daftarkan RustMon sebagai site mTLS tambahan (Checkmk tetap aman)</strong>
         <button class="ghost" id="copy-tls-cmd" data-cmd="${esc(cmd)}">📋 Salin Perintah</button>
       </div>
-      <div class="muted" style="font-size:11px">Jalankan sekali di Command Prompt / PowerShell Administrator pada host target (pastikan port TCP 8000 terbuka di server RustMon):</div>
+      <div class="muted" style="font-size:11px">Jalankan sekali di Command Prompt / PowerShell Administrator pada host target (pastikan port TCP 8001 / RUSTMON_RECEIVER_PORT terbuka di server RustMon):</div>
       <div class="cmd-code">${esc(cmd)}</div>
     </div>`;
 }
