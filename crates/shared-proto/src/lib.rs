@@ -1,9 +1,11 @@
-//! Shared wire DTOs, state enums, and Checkmk text-agent parser for RustMon.
+//! Shared wire DTOs, state enums, ZLIB/DEFLATE helpers, and Checkmk text-agent parser for RustMon.
 
 pub mod checkmk_text;
 pub mod gzip_enc;
+pub mod inventory;
 pub mod logging;
 pub mod rss;
+pub mod zlib_inflate;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -282,6 +284,10 @@ pub enum ProtoError {
     MissingField(&'static str),
     #[error("invalid Checkmk agent payload: {0}")]
     InvalidCheckmkPayload(String),
+    #[error("decompression error: {0}")]
+    Decompress(String),
+    #[error("decompressed payload exceeds allowed size limit")]
+    PayloadTooLarge,
 }
 
 #[cfg(test)]

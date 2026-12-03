@@ -93,6 +93,14 @@ pub fn router(state: WebApiState) -> Router {
         )
         .route("/api/v1/monitor/hosts", get(monitor_api::handle_monitor_hosts))
         .route(
+            "/api/v1/monitor/hosts/:id/inventory",
+            get(monitor_api::handle_host_inventory),
+        )
+        .route(
+            "/:site/check_mk/api/1.0/domain-types/internal/actions/discover-receiver/invoke",
+            get(handle_discover_receiver),
+        )
+        .route(
             "/api/v1/monitor/services",
             get(monitor_api::handle_monitor_services),
         )
@@ -200,6 +208,13 @@ pub fn router(state: WebApiState) -> Router {
         // Embedded Web UI (SPA fallback + JSON 404 on unknown /api/*)
         .fallback(embedded_ui::serve_embedded_ui)
         .with_state(state)
+}
+
+async fn handle_discover_receiver(
+    Path(_site): Path<String>,
+    State(state): State<WebApiState>,
+) -> String {
+    state.receiver_port.to_string()
 }
 
 #[derive(Deserialize)]

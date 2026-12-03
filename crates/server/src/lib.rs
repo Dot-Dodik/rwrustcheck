@@ -1,9 +1,11 @@
 //! `rustmon-server` library assembly: wires storage, state-engine, pollers, notifier,
 //! ingest-push, web-api, `/healthz`, and deterministic graceful shutdown draining.
 
+pub mod agent_receiver;
 pub mod central_poller;
 pub mod config;
 
+use crate::agent_receiver::{SitePkiRuntime, run_agent_receiver_loop};
 use crate::central_poller::run_central_poller_loop;
 use crate::config::ServerConfig;
 use axum::extract::State;
@@ -247,7 +249,21 @@ where
     let (notif_shutdown_tx, notif_shutdown_rx) = watch::channel(false);
     let notif_handle = notifier_engine.spawn(notif_rx, notif_shutdown_rx);
 
-    // 4. Web API + Ingest Push + Force-Check Channel
+    // 4. Web API + Ingest Push + Checkmk Agent Receiver PKI
+    let pki = SitePkiRuntime::load_or_init(&pool, &cipher)
+        .await
+        .map_err(std::io::Error::other)?;
+    let receiver_listener = if let Some(ref recv_addr) = config.receiver_bind_addr {
+        Some(TcpListener::bind(recv_addr).await?)
+    } else {
+        None
+    };
+    let receiver_port = receiver_listener
+        .as_ref()
+        .and_then(|l| l.local_addr().ok())
+        .map(|a| a.port())
+        .unwrap_or(8000);
+
     let (force_check_tx, force_check_rx) = mpsc::channel::<String>(256);
     let web_state = WebApiState::new(
         pool.clone(),
@@ -257,7 +273,9 @@ where
     )
     .with_cookie_settings(config.cookie_secure, config.session_ttl_secs)
     .with_state_engine(engine.clone())
-    .with_force_check_tx(force_check_tx);
+    .with_force_check_tx(force_check_tx.clone())
+    .with_receiver_port(receiver_port);
+    let reload_tx = web_state.reload_tx.clone();
     let reload_rx = web_state.subscribe_reload();
     let sse_tx = web_state.sse_tx.clone();
 
@@ -298,11 +316,12 @@ where
         }
     });
 
-    // 6. Central Fallback / Direct Poller Loop
+    // 6. Central Fallback / Direct Poller Loop + Optional Agent Receiver HTTPS Port 8000
     let (poller_shutdown_tx, poller_shutdown_rx) = watch::channel(false);
     let poller_handle = tokio::spawn(run_central_poller_loop(
         pool.clone(),
         cipher.clone(),
+        pki.clone(),
         engine.clone(),
         config.templates_dir.clone(),
         config.snmp_concurrency,
@@ -314,6 +333,18 @@ where
         force_check_rx,
         poller_shutdown_rx,
     ));
+
+    let (receiver_shutdown_tx, receiver_shutdown_rx) = watch::channel(false);
+    let receiver_handle = receiver_listener.map(|recv_listener| {
+        tokio::spawn(run_agent_receiver_loop(
+            recv_listener,
+            pool.clone(),
+            pki,
+            reload_tx,
+            force_check_tx,
+            receiver_shutdown_rx,
+        ))
+    });
 
     // 7. HTTP Server (`/healthz`, `ingest-push`, `web-api`)
     if let Ok(local_addr) = listener.local_addr() {
@@ -339,7 +370,11 @@ where
 
     tracing::info!("shutdown signal received; starting ordered graceful drain");
 
-    // Step A: Stop active pollers first so no new checks arrive
+    // Step A: Stop agent receiver & active pollers first so no new checks arrive
+    let _ = receiver_shutdown_tx.send(true);
+    if let Some(rh) = receiver_handle {
+        let _ = rh.await;
+    }
     let _ = poller_shutdown_tx.send(true);
     let _ = poller_handle.await;
 

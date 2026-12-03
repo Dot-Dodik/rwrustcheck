@@ -34,9 +34,10 @@ USER rustmon
 ENV RUSTMON_DB_PATH=/data/rustmon.db \
     RUSTMON_TEMPLATES_DIR=/app/templates/snmp \
     RUSTMON_BIND_ADDR=0.0.0.0:8080 \
+    RUSTMON_RECEIVER_BIND_ADDR=0.0.0.0:8000 \
     RUST_LOG=info
 
-EXPOSE 8080
+EXPOSE 8080 8000
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

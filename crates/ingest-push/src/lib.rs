@@ -12,7 +12,7 @@ use axum::routing::post;
 use chrono::{DateTime, Utc};
 use rand::RngCore;
 use serde::Serialize;
-use shared_proto::checkmk_text::{AgentTextHeaders, parse_checkmk_agent_payload};
+use shared_proto::checkmk_text::{AgentTextHeaders, parse_checkmk_push_bundle};
 use shared_proto::{AgentPushPayload, CheckBatch, CheckResult, CheckSource, PushAckResponse};
 use sqlx::SqlitePool;
 use state_engine::StateIngestHandle;
@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use storage::StorageError;
 use storage::metrics::MetricBatchWriter;
 use storage::repo::{ApiTokenRecord, get_host_last_seen_utc, verify_api_token};
+use storage::repo_tls::upsert_host_inventory;
 use thiserror::Error;
 use tracing::{debug, warn};
 
@@ -146,6 +147,7 @@ async fn handle_push_agent(
         .unwrap_or("text/plain")
         .to_ascii_lowercase();
 
+    let mut push_inventory = None;
     let mut batch = if content_type.contains("application/json") {
         let payload: AgentPushPayload = serde_json::from_slice(&body)
             .map_err(|e| IngestError::BadRequest(format!("invalid JSON payload: {e}")))?;
@@ -164,8 +166,11 @@ async fn handle_push_agent(
                 .or_else(|| header_str(&headers, "x-rustmon-branch")),
             default_ttl_sec: None,
         };
-        parse_checkmk_agent_payload(text, &text_headers, batch_id.clone(), Utc::now())
-            .map_err(|e| IngestError::BadRequest(e.to_string()))?
+        let (parsed_batch, inv_opt) =
+            parse_checkmk_push_bundle(text, &text_headers, batch_id.clone(), Utc::now())
+                .map_err(|e| IngestError::BadRequest(e.to_string()))?;
+        push_inventory = inv_opt;
+        parsed_batch
     };
 
     if batch.branch_id.is_none() {
@@ -188,6 +193,12 @@ async fn handle_push_agent(
 
     let (accepted_results, historical_metrics_only) =
         ingest_batch_with_history_guard(&state, batch).await?;
+
+    if let Some(ref inv) = push_inventory
+        && let Err(err) = upsert_host_inventory(&state.pool, &host_id, inv, Utc::now()).await
+    {
+        warn!(host_id = %host_id, error = %err, "failed persisting pushed host HW/SW inventory");
+    }
 
     Ok((
         StatusCode::ACCEPTED,

@@ -9,8 +9,8 @@ Seluruh antarmuka Web UI dikompilasi dan di-embed langsung ke dalam biner `rustm
 ## Fitur Utama
 
 - **Ringan & Cepat (Single Binary + SQLite WAL):** Menggunakan SQLite mode WAL (*Write-Ahead Logging*) dengan batch writer asinkron dan pemadatan metrik per jam (*hourly compaction*).
-- **Multi-Mode Monitoring:** Mendukung pull agent Checkmk TCP `6556`, push agent HTTP, SNMPv2c/v3, ICMP ping asinkron, UniFi Controller API, dan Satellite Proxy cabang.
-- **Web UI Tersemat (Checkmk-Style):** Tactical overview, status host/service real-time via SSE (`/api/v1/events/stream`), WATO-style folder & branch hierarchy, editor template SNMP YAML, audit log, dan *Activate Changes* atomik.
+- **Multi-Mode Monitoring:** Mendukung pull agent Checkmk TCP `6556` (plain TCP maupun **mTLS Checkmk 2.x** + `HW/SW Inventory`), push agent HTTP, SNMPv2c/v3, ICMP ping asinkron, UniFi Controller API, dan Satellite Proxy cabang.
+- **Web UI Tersemat (Checkmk-Style):** Tactical overview, status host/service & `Memory` real-time via SSE (`/api/v1/events/stream`), tampilan **HW/SW Inventory** (System, BIOS, OS, CPU, RAM, Disks, GPU, Software Packages), WATO-style folder & branch hierarchy, editor template SNMP YAML, audit log, dan *Activate Changes* atomik.
 - **Notifikasi & Eskalasi:** Mendukung Telegram Bot (termasuk Topic/`message_thread_id`), WhatsApp Webhook, dan Email SMTP dengan timeperiod, rule matcher, bulk grouping, serta retry spooler persisten di SQLite.
 - **Keamanan Siap Produksi:** Hash password Argon2id, sesi JWT HttpOnly Cookie, enkripsi *at-rest* AES-256-GCM untuk kredensial sensitif, Bearer token push disimpan sebagai digest SHA-256, serta RBAC 5 role (`SuperAdmin`, `Admin`, `BranchAdmin`, `Operator`, `User`).
 
@@ -31,24 +31,25 @@ Workspace ini menghasilkan dua binary utama:
 
 | Mode (`host_type`) | Mekanisme Kerja | Kegunaan Utama |
 | :--- | :--- | :--- |
-| **`cmk_agent_pull`** *(Default)* | Server menarik data langsung ke port **TCP `6556`** (atau `IP:port` kustom) menggunakan protokol teks Checkmk (`<<<check_mk>>>`, `<<<uptime>>>`, `<<<cpu>>>`, `<<<local>>>`). Tidak bergantung pada ICMP ping. | Server Linux/Windows yang menjalankan `cmkagent-rust` atau Checkmk Raw Agent di jaringan yang dapat diakses langsung oleh server/proxy. |
+| **`cmk_agent_pull`** *(Default)* | Server menarik data langsung ke port **TCP `6556`** (plain TCP atau **Checkmk 2.x mTLS + zlib**, termasuk `<<<check_mk>>>`, `<<<mem>>>`, `<<<local>>>`, dan bagian **HW/SW Inventory** `win_*` / `lnx_*`). Tidak bergantung pada ICMP ping. | Server Linux/Windows yang menjalankan `cmkagent-rust` (mTLS multi-site maupun non-TLS) atau Checkmk Raw Agent di jaringan yang dapat diakses server/proxy. |
 | **`push_agent`** | Agent mendorong payload teks Checkmk atau JSON ke `POST /api/v1/push/agent` dengan header `Authorization: Bearer <token>` (maks. 512 KB per request). | Perangkat di balik NAT/firewall atau endpoint dinamis yang hanya bisa melakukan koneksi keluar ke server. |
 | **`snmp_device`** | Polling asinkron SNMPv2c / SNMPv3 (MD5/SHA1/SHA256 + AES128) menggunakan template OID YAML di direktori `templates/snmp/`. | Switch, router MikroTik/Ruijie, Access Point, UPS, dan printer jaringan (RFC 3805). |
 | **`unifi_ap`** | Mengambil metrik kesehatan Access Point dan klien dari UniFi Network Controller REST API (`/api/s/{site}/stat/device`). | Monitoring Access Point UniFi terpusat. |
 | **`icmp_only`** | Probe ICMPv4 asinkron berbatas concurrency (`NET_RAW`) untuk menghitung *packet loss* dan rata-rata latency (`rta`). | Perangkat pasif/IP kamera/host yang hanya perlu dipantau konektivitasnya. |
 | **`satellite_proxy`** | Proxy cabang (`rustmon-proxy`) menarik data di LAN cabang lalu mengirim batch gzip ke `POST /api/v1/push/batch`. Mendukung failover otomatis `PROXY -> FALLBACK_DIRECT -> RECOVERY_STABILIZING`. | Monitoring kantor/gudang cabang lewat tunnel atau koneksi WAN tidak stabil. |
 
-#### Catatan Khusus Mode Pull (`cmk_agent_pull`) dengan `cmkagent-rust`
+#### Catatan Khusus Mode Pull (`cmk_agent_pull`) & Multi-Site mTLS dengan `cmkagent-rust`
 
-- Pada konfigurasi host, field **IP Address** dapat diisi IP saja (misalnya `10.10.1.50`, otomatis memakai port `6556`) atau `IP:port` (misalnya `10.10.1.50:16556`).
-- Penarikan oleh `central_poller` dan `ProxyTarget::CmkAgent` menggunakan koneksi **plain TCP** ke port `6556`.
-- Pastikan firewall di host target mengizinkan akses TCP `6556` dari IP `rustmon-server` (atau `rustmon-proxy`).
-- Pada `cmkagent.toml` milik `cmkagent-rust`, pastikan bagian TLS disetel ke mode non-TLS agar agent tidak mengirim banner TLS `"16"`:
-  ```toml
-  [tls]
-  mode = "disabled"
+- Pada konfigurasi host, field **IP Address** dapat diisi IP saja (misalnya `192.0.2.50`, otomatis memakai port `6556`) atau `IP:port` (misalnya `192.0.2.50:16556`).
+- Pastikan firewall di host target mengizinkan akses TCP `6556` dari IP `rustmon-server` (atau `rustmon-proxy`), serta port HTTPS receiver **`8000`** di server RustMon terbuka bila memakai mTLS.
+- **Mode mTLS Multi-Site (Direkomendasikan — Checkmk & RustMon berjalan bersamaan):**
+  RustMon menyediakan internal Root CA, HTTPS Agent Receiver Checkmk-kompatibel (`:8000` + `discover-receiver` di `:8080`), dan dukungan banner `"16"` + zlib. Anda **tidak perlu** menonaktifkan TLS di Checkmk; daftarkan saja RustMon sebagai site tambahan sekali dari Administrator Prompt/PowerShell di host target:
+  ```powershell
+  "C:\Program Files\cmkagent\cmkagent.exe" register --server 192.0.2.10:8000 --site rustmon --user admin --hostname <HOST_ID> --trust-cert
   ```
-  *(Jika agent tetap aktif dengan banner TLS `"16"`, RustMon akan menandai host UP dan menampilkan service `Check_MK_Agent` berstatus `CRIT` beserta petunjuk konfigurasi.)*
+  *(Mendukung juga `--server 192.0.2.10:8080` via auto-discovery port `8000`, maupun otentikasi token via `/agent-receiver/register_existing_token`.)*
+- **Mode Non-TLS (Opsional):** Jika host target sengaja tidak memakai TLS (`[tls] mode = "disabled"`), `central_poller` otomatis menarik data sebagai plain TCP `6556`. Jika agent mengirim banner `"16"` namun belum terdaftar di RustMon, host tetap `UP` dan service `Check_MK_Agent` berstatus `CRIT` beserta perintah registrasi di halaman service host.
+- **Memory & HW/SW Inventory:** Section `<<<mem>>>` otomatis menghasilkan service **`Memory`**, dan bagian hardware/software (`<<<win_os>>>`, `<<<win_system>>>`, `<<<win_bios>>>`, `<<<win_cpuinfo>>>`, `<<<win_disks>>>`, `<<<win_video>>>`, `<<<win_reg_uninstall>>>`, `<<<lnx_uname>>>`, `<<<lnx_packages>>>`) diekstrak ke service **`Check_MK_HW_SW_Inventory`** serta halaman **`📦 Inventory`** pada host terkait.
 
 ---
 

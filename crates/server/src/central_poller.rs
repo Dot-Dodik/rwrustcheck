@@ -1,8 +1,11 @@
 //! Central async polling scheduler for Mode 1 (`DIRECT_ONLY`) and active Mode 2->1
 //! (`FALLBACK_DIRECT` / `RECOVERY_STABILIZING`) hosts, supporting ICMP, SNMPv2c/v3, and UniFi APs.
 
+use crate::agent_receiver::SitePkiRuntime;
 use chrono::Utc;
-use poller_net::cmk_agent::{DEFAULT_CMK_AGENT_PORT, parse_agent_socket_addr, pull_cmk_agent};
+use poller_net::cmk_agent::{
+    AgentMtlsPullCredentials, DEFAULT_CMK_AGENT_PORT, parse_agent_socket_addr, pull_cmk_agent_full,
+};
 use poller_net::icmp::ping_ipv4;
 use poller_net::unifi::{UniFiClient, UniFiConfig, unifi_device_to_check_results};
 use poller_snmp::SnmpPoller;
@@ -25,6 +28,7 @@ use storage::repo::{
     BranchRecord, HostRecord, get_decrypted_credential, list_branches, list_folders, list_hosts,
 };
 use storage::repo_m4::resolve_effective_folders;
+use storage::repo_tls::upsert_host_inventory;
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
@@ -234,6 +238,7 @@ async fn resolve_snmp_target(
 async fn poll_single_host(
     pool: SqlitePool,
     cipher: CredentialCipher,
+    pki: Arc<SitePkiRuntime>,
     snmp_poller: Arc<SnmpPoller<UdpSnmpTransport>>,
     icmp_sem: Arc<Semaphore>,
     templates: Arc<HashMap<String, SnmpTemplate>>,
@@ -252,28 +257,48 @@ async fn poll_single_host(
     };
 
     if item.record.host_type == "cmk_agent_pull" {
-        let pull_results = match parse_agent_socket_addr(ip_str, DEFAULT_CMK_AGENT_PORT) {
+        let pulled = match parse_agent_socket_addr(ip_str, DEFAULT_CMK_AGENT_PORT) {
             Some(addr) => {
                 let Ok(_permit) = icmp_sem.acquire().await else {
                     return;
                 };
                 let pull_timeout = ping_timeout.max(Duration::from_secs(15));
-                pull_cmk_agent(host_id, addr, pull_timeout, ttl_sec, now).await
+                let mtls = item
+                    .record
+                    .agent_tls_uuid
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty())
+                    .map(|uuid| AgentMtlsPullCredentials {
+                        ca_cert_der: &pki.ca_cert_der,
+                        client_cert_der: &pki.site_cert_der,
+                        client_key_pkcs8_der: &pki.site_key_pkcs8_der,
+                        agent_uuid: uuid,
+                    });
+                pull_cmk_agent_full(host_id, addr, pull_timeout, ttl_sec, mtls.as_ref(), now).await
             }
-            None => vec![CheckResult {
-                host_id: host_id.clone(),
-                service_name: None,
-                state: HostState::Down.as_code(),
-                summary: format!("invalid CMK agent address '{ip_str}'"),
-                metrics: Vec::new(),
-                timestamp_utc: now,
-                ttl_sec,
-            }],
+            None => poller_net::cmk_agent::PulledAgentData {
+                results: vec![CheckResult {
+                    host_id: host_id.clone(),
+                    service_name: None,
+                    state: HostState::Down.as_code(),
+                    summary: format!("invalid CMK agent address '{ip_str}'"),
+                    metrics: Vec::new(),
+                    timestamp_utc: now,
+                    ttl_sec,
+                }],
+                inventory: None,
+            },
         };
-        if !pull_results.is_empty() {
+        if let Some(ref inv) = pulled.inventory
+            && let Err(err) = upsert_host_inventory(&pool, host_id, inv, now).await
+        {
+            warn!(host_id = %host_id, error = %err, "failed persisting pulled HW/SW inventory");
+        }
+        if !pulled.results.is_empty() {
             dispatch_batch(
                 item.effective_branch_id,
-                pull_results,
+                pulled.results,
                 &metric_writer,
                 &state_tx,
             )
@@ -448,6 +473,7 @@ async fn dispatch_batch(
 pub async fn run_central_poller_loop(
     pool: SqlitePool,
     cipher: CredentialCipher,
+    pki: SitePkiRuntime,
     engine: StateEngine,
     templates_dir: PathBuf,
     snmp_concurrency: usize,
@@ -459,6 +485,7 @@ pub async fn run_central_poller_loop(
     mut force_check_rx: mpsc::Receiver<String>,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let pki = Arc::new(pki);
     let snmp_poller = Arc::new(SnmpPoller::new(
         Arc::new(UdpSnmpTransport::new()),
         snmp_concurrency,
@@ -505,6 +532,7 @@ pub async fn run_central_poller_loop(
                     in_flight.spawn(poll_single_host(
                         pool.clone(),
                         cipher.clone(),
+                        pki.clone(),
                         snmp_poller.clone(),
                         icmp_sem.clone(),
                         templates_arc.clone(),
@@ -516,11 +544,17 @@ pub async fn run_central_poller_loop(
                 }
             }
             Some(forced_host) = force_check_rx.recv() => {
+                if reload_rx.has_changed().unwrap_or(false) {
+                    reload_rx.mark_unchanged();
+                    catalog = load_catalog(&pool, &templates_dir).await;
+                    templates_arc = Arc::new(catalog.templates.clone());
+                }
                 if let Some(item) = catalog.hosts.iter().find(|h| h.record.id == forced_host).cloned() {
                     last_run.insert(item.record.id.clone(), Instant::now());
                     in_flight.spawn(poll_single_host(
                         pool.clone(),
                         cipher.clone(),
+                        pki.clone(),
                         snmp_poller.clone(),
                         icmp_sem.clone(),
                         templates_arc.clone(),

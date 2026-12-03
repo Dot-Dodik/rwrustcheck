@@ -1302,15 +1302,21 @@ name = "poller-net"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "chrono",
  "rand 0.8.8",
  "reqwest",
+ "ring",
+ "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
+ "sha2",
  "shared-proto",
  "socket2",
  "thiserror",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -1757,6 +1763,7 @@ name = "server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "chrono",
  "hex",
  "ingest-push",
@@ -1765,6 +1772,7 @@ dependencies = [
  "poller-snmp",
  "rand 0.8.8",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -1774,6 +1782,7 @@ dependencies = [
  "storage",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tower",
  "tracing",
  "web-api",

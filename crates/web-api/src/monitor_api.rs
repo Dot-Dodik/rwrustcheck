@@ -62,6 +62,7 @@ pub struct HostMonitorDto {
     pub check_interval_sec: i64,
     pub ttl_sec: i64,
     pub is_enabled: bool,
+    pub tls_registered: bool,
     pub state: i64,
     pub state_type: String,
     pub current_attempt: i64,
@@ -474,6 +475,11 @@ pub async fn handle_monitor_hosts(
         let tags = merge_host_tags(eff.map_or(&empty_tags, |e| &e.tags), &h.tags_json);
         let mode_badge = resolve_mode_badge(&h.host_type, eff_branch.as_deref(), &branch_views);
 
+        let tls_registered = h
+            .agent_tls_uuid
+            .as_deref()
+            .is_some_and(|u| !u.trim().is_empty());
+
         out.push(HostMonitorDto {
             id: h.id,
             display_name: h.display_name,
@@ -488,6 +494,7 @@ pub async fn handle_monitor_hosts(
             check_interval_sec: h.check_interval_sec,
             ttl_sec: h.ttl_sec,
             is_enabled: h.is_enabled != 0,
+            tls_registered,
             state: live.state,
             state_type: live.state_type,
             current_attempt: live.current_attempt,
@@ -506,6 +513,51 @@ pub async fn handle_monitor_hosts(
     }
 
     Ok(Json(out))
+}
+
+#[derive(Debug, Serialize)]
+pub struct HostInventoryResponseDto {
+    pub host_id: String,
+    pub display_name: String,
+    pub total_entries: i64,
+    pub updated_at_utc: Option<String>,
+    pub inventory: shared_proto::inventory::HostInventorySnapshot,
+}
+
+/// `GET /api/v1/monitor/hosts/:id/inventory`
+pub async fn handle_host_inventory(
+    auth: AuthUser,
+    Path(id): Path<String>,
+    State(state): State<WebApiState>,
+) -> Result<Json<HostInventoryResponseDto>, WebApiError> {
+    let scope = DataScopeFilter::load_for_user(&state.pool, &auth).await?;
+    let host = get_host(&state.pool, &id)
+        .await?
+        .ok_or_else(|| WebApiError::NotFound(format!("host '{id}' not found")))?;
+    let folder_cgs = resolve_folder_contact_groups(&state.pool).await?;
+    if !scope.allows_host(&host, &folder_cgs) {
+        return Err(WebApiError::Forbidden(
+            "host outside user access scope".to_string(),
+        ));
+    }
+
+    let inv_opt = storage::repo_tls::get_host_inventory(&state.pool, &id).await?;
+    Ok(Json(match inv_opt {
+        Some(rec) => HostInventoryResponseDto {
+            host_id: host.id,
+            display_name: host.display_name,
+            total_entries: rec.total_entries,
+            updated_at_utc: Some(rec.updated_at_utc),
+            inventory: rec.inventory,
+        },
+        None => HostInventoryResponseDto {
+            host_id: host.id,
+            display_name: host.display_name,
+            total_entries: 0,
+            updated_at_utc: None,
+            inventory: shared_proto::inventory::HostInventorySnapshot::default(),
+        },
+    }))
 }
 
 /// `GET /api/v1/monitor/services`

@@ -85,6 +85,7 @@ pub struct HostRecord {
     pub last_state_change: Option<String>,
     pub summary: String,
     pub is_enabled: i64,
+    pub agent_tls_uuid: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -311,7 +312,7 @@ pub async fn get_host(pool: &SqlitePool, id: &str) -> Result<Option<HostRecord>,
                check_interval_sec, ttl_sec, max_check_attempts, tags_json,
                state, state_type, current_attempt, is_flapping, is_acknowledged,
                ack_by, ack_comment, last_source, last_seen_utc, last_state_change,
-               summary, is_enabled
+               summary, is_enabled, agent_tls_uuid
         FROM hosts WHERE id = ?1
         "#,
     )
@@ -329,7 +330,7 @@ pub async fn list_hosts(pool: &SqlitePool) -> Result<Vec<HostRecord>, StorageErr
                check_interval_sec, ttl_sec, max_check_attempts, tags_json,
                state, state_type, current_attempt, is_flapping, is_acknowledged,
                ack_by, ack_comment, last_source, last_seen_utc, last_state_change,
-               summary, is_enabled
+               summary, is_enabled, agent_tls_uuid
         FROM hosts ORDER BY id ASC
         "#,
     )

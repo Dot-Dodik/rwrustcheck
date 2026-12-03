@@ -21,6 +21,7 @@ pub struct ServerConfig {
     pub ui_base_url: Option<String>,
     pub bootstrap_admin_user: String,
     pub bootstrap_admin_password: Option<String>,
+    pub receiver_bind_addr: Option<String>,
 }
 
 impl ServerConfig {
@@ -89,6 +90,21 @@ impl ServerConfig {
             .ok()
             .filter(|s| !s.trim().is_empty());
 
+        let receiver_bind_addr = match std::env::var("RUSTMON_RECEIVER_BIND_ADDR") {
+            Ok(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty()
+                    || trimmed.eq_ignore_ascii_case("disabled")
+                    || trimmed.eq_ignore_ascii_case("off")
+                {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            }
+            Err(_) => Some("0.0.0.0:8000".to_string()),
+        };
+
         Self {
             bind_addr,
             db_path,
@@ -103,6 +119,7 @@ impl ServerConfig {
             ui_base_url,
             bootstrap_admin_user,
             bootstrap_admin_password,
+            receiver_bind_addr,
         }
     }
 

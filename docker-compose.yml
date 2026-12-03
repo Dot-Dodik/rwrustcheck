@@ -6,9 +6,11 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"
+      - "8000:8000"
     environment:
       - TZ=${TZ:-Asia/Jakarta}
       - RUSTMON_BIND_ADDR=${RUSTMON_BIND_ADDR:-0.0.0.0:8080}
+      - RUSTMON_RECEIVER_BIND_ADDR=${RUSTMON_RECEIVER_BIND_ADDR:-0.0.0.0:8000}
       - RUSTMON_DB_PATH=/data/rustmon.db
       - RUSTMON_TEMPLATES_DIR=/app/templates/snmp
       # WAJIB diisi di file .env: 64-hex acak -> openssl rand -hex 32

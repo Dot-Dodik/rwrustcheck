@@ -33,8 +33,12 @@ impl CredentialCipher {
         Ok(Self { key })
     }
 
-    /// Encrypts plaintext UTF-8 string into `base64(12-byte nonce || ciphertext || 16-byte tag)`.
-    pub fn encrypt_str(&self, plaintext: &str) -> Result<String, StorageError> {
+    /// Encrypts plaintext bytes with associated data into `12-byte nonce || ciphertext || 16-byte tag`.
+    pub fn encrypt_bytes_with_aad(
+        &self,
+        plaintext: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, StorageError> {
         let unbound = UnboundKey::new(&AES_256_GCM, &self.key)
             .map_err(|_| StorageError::Encryption)?;
         let key = LessSafeKey::new(unbound);
@@ -45,26 +49,26 @@ impl CredentialCipher {
             .map_err(|_| StorageError::Encryption)?;
         let nonce = Nonce::assume_unique_for_key(nonce_bytes);
 
-        let mut in_out = plaintext.as_bytes().to_vec();
-        key.seal_in_place_append_tag(nonce, Aad::empty(), &mut in_out)
+        let mut in_out = plaintext.to_vec();
+        key.seal_in_place_append_tag(nonce, Aad::from(aad), &mut in_out)
             .map_err(|_| StorageError::Encryption)?;
 
         let mut combined = Vec::with_capacity(NONCE_LEN + in_out.len());
         combined.extend_from_slice(&nonce_bytes);
         combined.extend_from_slice(&in_out);
-
-        Ok(BASE64_STANDARD.encode(combined))
+        Ok(combined)
     }
 
-    /// Decrypts a `base64(12-byte nonce || ciphertext || tag)` payload back to UTF-8 string.
-    pub fn decrypt_str(&self, encoded: &str) -> Result<String, StorageError> {
-        let mut raw = BASE64_STANDARD
-            .decode(encoded.trim())
-            .map_err(|_| StorageError::Decryption)?;
-        if raw.len() <= NONCE_LEN {
+    /// Decrypts a `12-byte nonce || ciphertext || tag` payload with associated data.
+    pub fn decrypt_bytes_with_aad(
+        &self,
+        combined: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, StorageError> {
+        if combined.len() <= NONCE_LEN {
             return Err(StorageError::Decryption);
         }
-
+        let mut raw = combined.to_vec();
         let nonce_bytes: [u8; NONCE_LEN] = raw[..NONCE_LEN]
             .try_into()
             .map_err(|_| StorageError::Decryption)?;
@@ -74,10 +78,24 @@ impl CredentialCipher {
         let nonce = Nonce::assume_unique_for_key(nonce_bytes);
 
         let plaintext = key
-            .open_in_place(nonce, Aad::empty(), &mut raw[NONCE_LEN..])
+            .open_in_place(nonce, Aad::from(aad), &mut raw[NONCE_LEN..])
             .map_err(|_| StorageError::Decryption)?;
+        Ok(plaintext.to_vec())
+    }
 
-        String::from_utf8(plaintext.to_vec()).map_err(|_| StorageError::Decryption)
+    /// Encrypts plaintext UTF-8 string into `base64(12-byte nonce || ciphertext || 16-byte tag)`.
+    pub fn encrypt_str(&self, plaintext: &str) -> Result<String, StorageError> {
+        let combined = self.encrypt_bytes_with_aad(plaintext.as_bytes(), &[])?;
+        Ok(BASE64_STANDARD.encode(combined))
+    }
+
+    /// Decrypts a `base64(12-byte nonce || ciphertext || tag)` payload back to UTF-8 string.
+    pub fn decrypt_str(&self, encoded: &str) -> Result<String, StorageError> {
+        let raw = BASE64_STANDARD
+            .decode(encoded.trim())
+            .map_err(|_| StorageError::Decryption)?;
+        let plaintext = self.decrypt_bytes_with_aad(&raw, &[])?;
+        String::from_utf8(plaintext).map_err(|_| StorageError::Decryption)
     }
 
     /// Serializes a value as JSON and encrypts it.

@@ -34,6 +34,7 @@ pub struct WebApiState {
     pub reload_tx: watch::Sender<u64>,
     pub force_check_tx: Option<mpsc::Sender<String>>,
     pub activate_lock: Arc<Mutex<()>>,
+    pub receiver_port: u16,
 }
 
 impl WebApiState {
@@ -58,7 +59,13 @@ impl WebApiState {
             reload_tx,
             force_check_tx: None,
             activate_lock: Arc::new(Mutex::new(())),
+            receiver_port: 8000,
         }
+    }
+
+    pub fn with_receiver_port(mut self, port: u16) -> Self {
+        self.receiver_port = port;
+        self
     }
 
     pub fn with_state_engine(mut self, engine: StateEngine) -> Self {

@@ -1050,3 +1050,133 @@ async fn cmk_agent_pull_host_setup_and_monitor_badge() {
 
     let _ = std::fs::remove_dir_all(tpl_dir);
 }
+
+#[tokio::test]
+async fn discover_receiver_inventory_api_and_tls_registered_flag() {
+    use shared_proto::inventory::{HostInventorySnapshot, SoftwarePackageEntry};
+    use storage::repo_tls::{bind_host_tls_registration, upsert_host_inventory};
+
+    let pool = init_in_memory_pool().await.unwrap();
+    let cipher = test_cipher();
+    seed_user(&pool, "u-super", "super", "secret123", Role::SuperAdmin).await;
+
+    let tpl_dir = unique_temp_dir("inv_mtls");
+    let state = WebApiState::new(
+        pool.clone(),
+        cipher,
+        b"super-secret-jwt-key-minimum-32bytes!".to_vec(),
+        tpl_dir.clone(),
+    )
+    .with_receiver_port(8443);
+    let app = router(state);
+
+    // Public Checkmk discover-receiver endpoint returns configured HTTPS receiver port
+    let disc_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/rustmon/check_mk/api/1.0/domain-types/internal/actions/discover-receiver/invoke")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(disc_resp.status(), StatusCode::OK);
+    let disc_body = String::from_utf8(to_bytes(disc_resp.into_body(), 1024).await.unwrap().to_vec())
+        .unwrap();
+    assert_eq!(disc_body, "8443");
+
+    let cookie = login_cookie(&app, "super", "secret123").await;
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/v1/setup/hosts",
+        &cookie,
+        Some(serde_json::json!({
+            "id": "inv-host",
+            "display_name": "Inventory Test Host",
+            "folder_id": "root",
+            "host_type": "cmk_agent_pull",
+            "ip_address": "192.0.2.50:6556"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, hosts_before) =
+        send_json(&app, "GET", "/api/v1/monitor/hosts", &cookie, None).await;
+    assert_eq!(st, StatusCode::OK);
+    let host_before = hosts_before
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["id"] == "inv-host")
+        .unwrap();
+    assert_eq!(host_before["tls_registered"], false);
+
+    let (st, inv_empty) = send_json(
+        &app,
+        "GET",
+        "/api/v1/monitor/hosts/inv-host/inventory",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(inv_empty["total_entries"], 0);
+
+    bind_host_tls_registration(
+        &pool,
+        "inv-host",
+        "550e8400-e29b-41d4-a716-446655440011",
+        "-----BEGIN CERTIFICATE-----\nDUMMY\n-----END CERTIFICATE-----\n",
+    )
+    .await
+    .unwrap();
+
+    let mut snap = HostInventorySnapshot::default();
+    snap.system
+        .insert("Model".to_string(), "Vostro 3400".to_string());
+    snap.os
+        .insert("Name".to_string(), "Windows 11 Pro".to_string());
+    snap.software_packages.push(SoftwarePackageEntry {
+        name: "7-Zip".to_string(),
+        version: "24.09".to_string(),
+        publisher: "Igor Pavlov".to_string(),
+        install_date: "2026-11-17".to_string(),
+        size: "5200".to_string(),
+        path: "C:\\Program Files\\7-Zip".to_string(),
+        pkg_type: "registry".to_string(),
+    });
+    snap.recompute_total_entries();
+    upsert_host_inventory(&pool, "inv-host", &snap, Utc::now())
+        .await
+        .unwrap();
+
+    let (st, hosts_after) =
+        send_json(&app, "GET", "/api/v1/monitor/hosts", &cookie, None).await;
+    assert_eq!(st, StatusCode::OK);
+    let host_after = hosts_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["id"] == "inv-host")
+        .unwrap();
+    assert_eq!(host_after["tls_registered"], true);
+
+    let (st, inv_full) = send_json(
+        &app,
+        "GET",
+        "/api/v1/monitor/hosts/inv-host/inventory",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(inv_full["host_id"], "inv-host");
+    assert_eq!(inv_full["total_entries"], snap.total_entries as i64);
+    assert_eq!(inv_full["inventory"]["system"]["Model"], "Vostro 3400");
+    assert_eq!(inv_full["inventory"]["software_packages"][0]["name"], "7-Zip");
+
+    let _ = std::fs::remove_dir_all(tpl_dir);
+}

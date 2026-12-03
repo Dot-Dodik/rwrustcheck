@@ -110,6 +110,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         ui_base_url: None,
         bootstrap_admin_user: "admin".to_string(),
         bootstrap_admin_password: None,
+        receiver_bind_addr: None,
     };
 
     let pool = init_sqlite_pool(&db_path).await?;

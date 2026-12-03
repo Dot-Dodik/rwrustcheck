@@ -2,6 +2,7 @@
 
 pub mod cmk_agent;
 pub mod icmp;
+pub mod mtls_pki;
 pub mod tcp_http;
 pub mod unifi;
 
@@ -401,5 +402,126 @@ Hostname: srv-pull-01
             .unwrap();
         assert_eq!(agent_svc.state, 2);
         assert!(agent_svc.summary.contains("'16' banner"));
+    }
+
+    #[tokio::test]
+    async fn cmk_agent_pull_completes_full_mtls_handshake_with_zlib_and_inventory() {
+        use crate::cmk_agent::{AgentMtlsPullCredentials, pull_cmk_agent_full};
+        use crate::mtls_pki::{
+            build_ecdsa_csr_pem, decode_pem, ensure_ring_provider, generate_ca_and_site_identity,
+            sign_agent_csr_pem,
+        };
+        use rustls::ServerConfig;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+        use rustls::server::WebPkiClientVerifier;
+        use shared_proto::zlib_inflate::encode_zlib_stored;
+        use std::sync::Arc;
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+        use tokio_rustls::TlsAcceptor;
+
+        let pki = generate_ca_and_site_identity().expect("generate CA & site");
+        let ca_der = decode_pem(&pki.ca_cert_pem, "CERTIFICATE").unwrap();
+        let site_cert_der = decode_pem(&pki.site_cert_pem, "CERTIFICATE").unwrap();
+
+        let agent_uuid = "550e8400-e29b-41d4-a716-446655440099";
+        let (csr_pem, agent_key_der) = build_ecdsa_csr_pem(agent_uuid).unwrap();
+        let agent_cert_pem =
+            sign_agent_csr_pem(&pki.ca_key_pkcs8_der, &csr_pem, agent_uuid).expect("sign CSR");
+        let agent_cert_der = decode_pem(&agent_cert_pem, "CERTIFICATE").unwrap();
+
+        let provider = ensure_ring_provider();
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from(ca_der.clone()))
+            .unwrap();
+        let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
+            .build()
+            .unwrap();
+        let server_cfg = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(
+                vec![CertificateDer::from(agent_cert_der)],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(agent_key_der)),
+            )
+            .unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(server_cfg));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let srv = tokio::spawn(async move {
+            let (mut tcp, _) = listener.accept().await.unwrap();
+            // Send Checkmk 2.x "16" banner first before TLS handshake
+            tcp.write_all(b"16").await.unwrap();
+            tcp.flush().await.unwrap();
+
+            let mut tls = acceptor.accept(tcp).await.unwrap();
+            let raw_payload = concat!(
+                "<<<check_mk>>>\n",
+                "Version: Agen BMS : 1.0.2\n",
+                "AgentOS: windows\n",
+                "Hostname: WIN-TEST-01\n",
+                "<<<mem>>>\n",
+                "MemTotal:     33273288 kB\n",
+                "MemFree:      17420000 kB\n",
+                "<<<win_system:sep(58)>>>\n",
+                "Manufacturer: Dell Inc.\n",
+                "Model: Vostro 3400\n",
+                "<<<win_reg_uninstall:sep(124)>>>\n",
+                "7-Zip|Igor Pavlov||7-Zip|24.09|5200|20261117|\n",
+                "<<<local:sep(0)>>>\n",
+                "0 \"CPU_Info\" temp=49C;80;90 CPU Temp 49C\n",
+            );
+            let mut framed = vec![0x00, 0x00, 0x01];
+            framed.extend_from_slice(&encode_zlib_stored(raw_payload.as_bytes()));
+            tls.write_all(&framed).await.unwrap();
+            tls.shutdown().await.unwrap();
+        });
+
+        let creds = AgentMtlsPullCredentials {
+            ca_cert_der: &ca_der,
+            client_cert_der: &site_cert_der,
+            client_key_pkcs8_der: &pki.site_key_pkcs8_der,
+            agent_uuid,
+        };
+        let pulled = pull_cmk_agent_full(
+            "win-srv-01",
+            addr,
+            Duration::from_secs(5),
+            Some(180),
+            Some(&creds),
+            Utc::now(),
+        )
+        .await;
+        srv.await.unwrap();
+
+        assert!(
+            pulled
+                .results
+                .iter()
+                .any(|c| c.service_name.is_none() && c.state == 0),
+            "expected Host UP, got {:?}",
+            pulled.results
+        );
+        assert!(pulled
+            .results
+            .iter()
+            .any(|c| c.service_name.as_deref() == Some("Memory")));
+        assert!(pulled
+            .results
+            .iter()
+            .any(|c| c.service_name.as_deref() == Some("CPU_Info")));
+        assert!(pulled
+            .results
+            .iter()
+            .any(|c| c.service_name.as_deref() == Some("Check_MK_HW_SW_Inventory")));
+
+        let inv = pulled.inventory.expect("inventory extracted");
+        assert_eq!(inv.system.get("Model").map(String::as_str), Some("Vostro 3400"));
+        assert_eq!(inv.software_packages.len(), 1);
+        assert_eq!(inv.software_packages[0].name, "7-Zip");
     }
 }

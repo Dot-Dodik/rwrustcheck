@@ -327,6 +327,7 @@ table.cmk-table tr:hover td {
 .badge-direct { border-color: var(--text-muted); color: var(--text-muted); }
 .badge-ack { border-color: var(--cmk-info); color: var(--cmk-info); }
 .badge-dt { border-color: var(--cmk-unkn); color: var(--cmk-unkn); }
+.badge-mtls { border-color: var(--cmk-info); color: var(--cmk-info); background: rgba(56, 189, 248, 0.12); }
 
 /* Perf-O-Meter */
 .perf-bar {
@@ -436,3 +437,53 @@ table.cmk-table tr:hover td {
 }
 .muted { color: var(--text-muted); }
 .empty-box { padding: 24px; text-align: center; color: var(--text-muted); }
+
+/* Checkmk mTLS Hint & HW/SW Inventory */
+.tls-hint-box {
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid var(--cmk-info);
+  border-radius: 5px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cmd-code {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  background: var(--bg-root);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  overflow-x: auto;
+  user-select: all;
+  white-space: nowrap;
+}
+.inv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.inv-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 10px 12px;
+}
+.inv-card h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.inv-kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+.inv-kv-k { color: var(--text-muted); white-space: nowrap; }
+.inv-kv-v { word-break: break-word; font-weight: 600; }

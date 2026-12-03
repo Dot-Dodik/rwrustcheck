@@ -7,6 +7,7 @@ pub mod metrics;
 pub mod repo;
 pub mod repo_m3;
 pub mod repo_m4;
+pub mod repo_tls;
 
 use thiserror::Error;
 

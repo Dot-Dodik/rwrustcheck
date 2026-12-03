@@ -18,6 +18,8 @@ const state = {
   pendingCount: 0,
   hosts: [],
   services: [],
+  hostInventory: null,
+  invSearch: "",
   branches: [],
   downtimes: [],
   events: [],
@@ -220,6 +222,8 @@ async function loadViewData(showLoading = true) {
       state.services = await api(`/api/v1/monitor/services?unhandled_only=${uh}&q=${q}`);
     } else if (state.view === "host_services") {
       state.services = await api(`/api/v1/monitor/services?host_id=${encodeURIComponent(state.selectedHostId || "")}&q=${q}`);
+    } else if (state.view === "host_inventory") {
+      state.hostInventory = await api(`/api/v1/monitor/hosts/${encodeURIComponent(state.selectedHostId || "")}/inventory`);
     } else if (state.view === "branches") {
       state.branches = await api("/api/v1/monitor/branches/failover");
     } else if (state.view === "downtimes") {
@@ -394,6 +398,7 @@ function renderHostTable(rows) {
             <td>${esc(h.ip_address || "-")}<div class="muted" style="font-size:10px">${esc(h.host_type)}</div></td>
             <td>
               ${modeBadge(h.mode_badge)}
+              ${h.tls_registered ? `<span class="badge badge-mtls" title="Checkmk mTLS Terdaftar">mTLS</span>` : ""}
               ${h.is_flapping ? `<span class="badge badge-fallback">FLAP</span>` : ""}
               ${h.is_acknowledged ? `<span class="badge badge-ack">ACK</span>` : ""}
               ${h.in_downtime ? `<span class="badge badge-dt">DT</span>` : ""}
@@ -402,6 +407,7 @@ function renderHostTable(rows) {
             <td>${relAge(h.last_seen_utc)}</td>
             <td style="white-space:nowrap">
               <button class="icon-btn" data-open-host="${esc(h.id)}" data-open-host-name="${esc(h.display_name)}" title="Services">⚙</button>
+              <button class="icon-btn" data-open-inv="${esc(h.id)}" data-open-inv-name="${esc(h.display_name)}" title="HW/SW Inventory">📦</button>
               ${canAck() ? `<button class="icon-btn" data-ack-host="${esc(h.id)}" title="Ack">✓</button>` : ""}
               ${canAck() ? `<button class="icon-btn" data-dt-host="${esc(h.id)}" title="Downtime">🕒</button>` : ""}
               ${canAck() ? `<button class="icon-btn" data-force-host="${esc(h.id)}" title="Force Check">↻</button>` : ""}
@@ -411,6 +417,126 @@ function renderHostTable(rows) {
         </tbody>
       </table>
     </div>`;
+}
+
+function renderTlsRegisterBanner(hostId, services) {
+  if (!hostId || !services.some((s) => (s.summary || "").includes("'16' banner") || (s.summary || "").includes("Checkmk TLS"))) {
+    return "";
+  }
+  const srvHost = window.location.hostname || "<IP_SERVER_RUSTMON>";
+  const cmd = `"C:\\Program Files\\cmkagent\\cmkagent.exe" register --server ${srvHost}:8000 --site rustmon --user admin --hostname ${hostId} --trust-cert`;
+  return `
+    <div class="tls-hint-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong>Agent aktif memakai TLS ("16" banner) — Daftarkan RustMon sebagai site mTLS tambahan (Checkmk tetap aman)</strong>
+        <button class="ghost" id="copy-tls-cmd" data-cmd="${esc(cmd)}">📋 Salin Perintah</button>
+      </div>
+      <div class="muted" style="font-size:11px">Jalankan sekali di Command Prompt / PowerShell Administrator pada host target (pastikan port TCP 8000 terbuka di server RustMon):</div>
+      <div class="cmd-code">${esc(cmd)}</div>
+    </div>`;
+}
+
+function renderInventoryKvCard(title, obj) {
+  const entries = Object.entries(obj || {});
+  if (!entries.length) return "";
+  return `
+    <div class="inv-card">
+      <h3>${esc(title)}</h3>
+      <div class="inv-kv">
+        ${entries.map(([k, v]) => `<div class="inv-kv-k">${esc(k)}</div><div class="inv-kv-v">${esc(v)}</div>`).join("")}
+      </div>
+    </div>`;
+}
+
+function renderInventoryMapTable(title, items) {
+  if (!items || !items.length) return "";
+  const cols = [];
+  items.forEach((row) => {
+    Object.keys(row || {}).forEach((k) => {
+      if (!cols.includes(k)) cols.push(k);
+    });
+  });
+  return `
+    <div style="margin-bottom:12px">
+      <div class="toolbar"><strong>${esc(title)} (${items.length})</strong></div>
+      <div class="table-wrap">
+        <table class="cmk-table">
+          <thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>
+          <tbody>
+            ${items.map((row) => `<tr>${cols.map((c) => `<td>${esc(row[c] ?? "")}</td>`).join("")}</tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function filterInventoryPackages(pkgs, query) {
+  const needle = (query || "").trim().toLowerCase();
+  if (!needle) return pkgs || [];
+  return (pkgs || []).filter((p) =>
+    [p.name, p.pkg_type, p.version, p.publisher, p.install_date, p.path]
+      .some((v) => String(v || "").toLowerCase().includes(needle))
+  );
+}
+
+function renderInventorySoftwareRows(pkgs) {
+  if (!pkgs.length) return `<tr><td colspan="7" class="empty-box">Tidak ada paket software yang cocok.</td></tr>`;
+  return pkgs.map((p) => `<tr>
+    <td><strong>${esc(p.name)}</strong></td>
+    <td>${esc(p.pkg_type || "-")}</td>
+    <td>${esc(p.version || "-")}</td>
+    <td>${esc(p.publisher || "-")}</td>
+    <td>${esc(p.install_date || "-")}</td>
+    <td>${esc(p.size || "-")}</td>
+    <td style="font-size:11px">${esc(p.path || "-")}</td>
+  </tr>`).join("");
+}
+
+function renderHostInventory() {
+  const dto = state.hostInventory;
+  const hostLabel = (dto && dto.display_name) || state.selectedHostName || state.selectedHostId || "";
+  const hostId = (dto && dto.host_id) || state.selectedHostId || "";
+  const inv = (dto && dto.inventory) || {};
+  const pkgs = inv.software_packages || [];
+  const filtered = filterInventoryPackages(pkgs, state.invSearch);
+  const hwCards = [
+    renderInventoryKvCard("System", inv.system),
+    renderInventoryKvCard("BIOS", inv.bios),
+    renderInventoryKvCard("Operating system", inv.os),
+    renderInventoryKvCard("CPU", inv.cpu),
+    renderInventoryKvCard("Memory (RAM)", inv.memory),
+  ].join("");
+
+  return `
+    <div class="toolbar">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <button class="ghost" data-nav="hosts">← All Hosts</button>
+        <button class="ghost" data-open-host="${esc(hostId)}" data-open-host-name="${esc(hostLabel)}">⚙ Services</button>
+        <strong>Inventory of host ${esc(hostLabel)} (${dto ? dto.total_entries : 0} entries)</strong>
+        ${dto && dto.updated_at_utc ? `<span class="muted" style="font-size:11px">Updated ${relAge(dto.updated_at_utc)}</span>` : ""}
+      </div>
+      ${canAck() && hostId ? `<button class="primary" data-force-host="${esc(hostId)}">↻ Force Check</button>` : ""}
+    </div>
+    ${!dto || dto.total_entries === 0
+      ? `<div class="empty-box">Belum ada data HW/SW Inventory untuk host ini. Pastikan agent terdaftar mTLS/pull aktif dan lakukan Force Check.</div>`
+      : `
+        ${hwCards ? `<div class="inv-grid">${hwCards}</div>` : ""}
+        ${renderInventoryMapTable("Storage / Block devices", inv.disks || [])}
+        ${renderInventoryMapTable("Graphic cards", inv.gpus || [])}
+        <div>
+          <div class="toolbar">
+            <strong>Software packages (<span id="inv-sw-count">${filtered.length}</span> / ${pkgs.length})</strong>
+            <input id="inv-search" type="search" value="${esc(state.invSearch)}" placeholder="Filter software / publisher / versi..." style="min-width:260px" />
+          </div>
+          <div class="table-wrap">
+            <table class="cmk-table">
+              <thead>
+                <tr><th>Name</th><th>Type</th><th>Version</th><th>Publisher</th><th>Install date</th><th>Size</th><th>Path</th></tr>
+              </thead>
+              <tbody id="inv-sw-tbody">${renderInventorySoftwareRows(filtered)}</tbody>
+            </table>
+          </div>
+        </div>`}`;
 }
 
 function renderBody() {
@@ -443,13 +569,20 @@ function renderBody() {
     case "host_services":
       return `
         <div class="toolbar">
-          <div style="display:flex;align-items:center;gap:8px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <button class="ghost" data-nav="hosts">← All Hosts</button>
             <strong>Services of host ${esc(state.selectedHostName || state.selectedHostId || "")} (${state.services.length})</strong>
           </div>
-          ${canAck() && state.selectedHostId ? `<button class="primary" data-force-host="${esc(state.selectedHostId)}">↻ Force Check</button>` : ""}
+          <div style="display:flex;align-items:center;gap:6px">
+            ${state.selectedHostId ? `<button class="ghost" data-open-inv="${esc(state.selectedHostId)}" data-open-inv-name="${esc(state.selectedHostName || state.selectedHostId)}">📦 Inventory</button>` : ""}
+            ${canAck() && state.selectedHostId ? `<button class="primary" data-force-host="${esc(state.selectedHostId)}">↻ Force Check</button>` : ""}
+          </div>
         </div>
+        ${renderTlsRegisterBanner(state.selectedHostId, state.services)}
         ${renderServiceTable(state.services)}`;
+
+    case "host_inventory":
+      return renderHostInventory();
 
     case "branches":
       return `
@@ -913,6 +1046,45 @@ function bindEvents() {
       loadViewData(true);
     };
   });
+
+  document.querySelectorAll("[data-open-inv]").forEach((el) => {
+    el.onclick = (ev) => {
+      ev.preventDefault();
+      state.selectedHostId = el.getAttribute("data-open-inv");
+      state.selectedHostName = el.getAttribute("data-open-inv-name") || state.selectedHostId;
+      state.invSearch = "";
+      state.view = "host_inventory";
+      loadViewData(true);
+    };
+  });
+
+  const copyTlsBtn = document.getElementById("copy-tls-cmd");
+  if (copyTlsBtn) {
+    copyTlsBtn.onclick = async () => {
+      const cmd = copyTlsBtn.getAttribute("data-cmd") || "";
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(cmd);
+        }
+        copyTlsBtn.textContent = "✓ Tersalin";
+      } catch {
+        copyTlsBtn.textContent = "Salin manual di kotak";
+      }
+    };
+  }
+
+  const invSearchEl = document.getElementById("inv-search");
+  if (invSearchEl) {
+    invSearchEl.oninput = (e) => {
+      state.invSearch = e.target.value;
+      const pkgs = (state.hostInventory && state.hostInventory.inventory && state.hostInventory.inventory.software_packages) || [];
+      const filtered = filterInventoryPackages(pkgs, state.invSearch);
+      const tbody = document.getElementById("inv-sw-tbody");
+      const cnt = document.getElementById("inv-sw-count");
+      if (tbody) tbody.innerHTML = renderInventorySoftwareRows(filtered);
+      if (cnt) cnt.textContent = String(filtered.length);
+    };
+  }
 
   const sbBtn = document.getElementById("toggle-sidebar");
   if (sbBtn) sbBtn.onclick = () => { state.sidebarCollapsed = !state.sidebarCollapsed; render(); };
