@@ -5,6 +5,10 @@ const state = {
   view: "dashboard",
   selectedHostId: null,
   selectedHostName: null,
+  selectedServiceName: null,
+  serviceDetail: null,
+  serviceDetailRange: "4h",
+  serviceDetailMetrics: [],
   searchQuery: "",
   sseConnected: false,
   sseSource: null,
@@ -150,7 +154,7 @@ function connectSse() {
   };
   const onUpdate = () => {
     refreshHeaderCounters();
-    if (["dashboard", "hosts", "host_problems", "services", "service_problems", "branches", "events"].includes(state.view)) {
+    if (["dashboard", "hosts", "host_problems", "services", "service_problems", "host_services", "service_detail", "branches", "events"].includes(state.view)) {
       loadViewData(false);
     }
   };
@@ -222,6 +226,24 @@ async function loadViewData(showLoading = true) {
       state.services = await api(`/api/v1/monitor/services?unhandled_only=${uh}&q=${q}`);
     } else if (state.view === "host_services") {
       state.services = await api(`/api/v1/monitor/services?host_id=${encodeURIComponent(state.selectedHostId || "")}&q=${q}`);
+    } else if (state.view === "service_detail") {
+      const svcs = await api(`/api/v1/monitor/services?host_id=${encodeURIComponent(state.selectedHostId || "")}`);
+      const svc = svcs.find((x) => x.service_name === state.selectedServiceName) || null;
+      state.serviceDetail = svc;
+      if (svc && svc.host_display_name) state.selectedHostName = svc.host_display_name;
+      const metricsList = (svc && Array.isArray(svc.metrics)) ? svc.metrics : [];
+      if (metricsList.length > 0) {
+        const range = state.serviceDetailRange || "4h";
+        state.serviceDetailMetrics = await Promise.all(
+          metricsList.map((m) =>
+            api(`/api/v1/monitor/metrics?host_id=${encodeURIComponent(svc.host_id)}&service_name=${encodeURIComponent(svc.service_name)}&metric_key=${encodeURIComponent(m.key)}&range=${encodeURIComponent(range)}`)
+              .then((data) => ({ metric: m, data }))
+              .catch(() => ({ metric: m, data: null }))
+          )
+        );
+      } else {
+        state.serviceDetailMetrics = [];
+      }
     } else if (state.view === "host_inventory") {
       state.hostInventory = await api(`/api/v1/monitor/hosts/${encodeURIComponent(state.selectedHostId || "")}/inventory`);
     } else if (state.view === "branches") {
@@ -359,12 +381,13 @@ function renderServiceTable(rows) {
             const metricKey = s.metrics && s.metrics[0] ? s.metrics[0].key : "";
             return `<tr>
               <td>${svcPill(s.state)}</td>
-              <td><strong>${esc(s.host_id)}</strong></td>
-              <td>${esc(s.service_name)}</td>
+              <td><a href="#" class="host-link" data-open-host="${esc(s.host_id)}" data-open-host-name="${esc(s.host_display_name || s.host_id)}" title="Lihat services ${esc(s.host_display_name || s.host_id)}"><strong>${esc(s.host_id)}</strong></a></td>
+              <td><a href="#" class="host-link" data-open-svc-host="${esc(s.host_id)}" data-open-svc-host-name="${esc(s.host_display_name || s.host_id)}" data-open-svc-name="${esc(s.service_name)}" title="Lihat detail & grafik service"><strong>${esc(s.service_name)}</strong></a></td>
               <td style="white-space:nowrap">
                 ${modeBadge(s.mode_badge)}
                 ${s.is_acknowledged ? `<span class="badge badge-ack" title="Ack by ${esc(s.ack_by)}">ACK</span>` : ""}
                 ${s.in_downtime ? `<span class="badge badge-dt">DT</span>` : ""}
+                <button class="icon-btn" data-open-svc-host="${esc(s.host_id)}" data-open-svc-host-name="${esc(s.host_display_name || s.host_id)}" data-open-svc-name="${esc(s.service_name)}" title="Detail Service">🔎</button>
                 ${metricKey ? `<button class="icon-btn" data-graph-host="${esc(s.host_id)}" data-graph-svc="${esc(s.service_name)}" data-graph-key="${esc(metricKey)}" title="Grafik">📈</button>` : ""}
                 ${canAck() ? `<button class="icon-btn" data-ack-host="${esc(s.host_id)}" data-ack-svc="${esc(s.service_name)}" title="Acknowledge">✓</button>` : ""}
                 ${canAck() ? `<button class="icon-btn" data-dt-host="${esc(s.host_id)}" data-dt-svc="${esc(s.service_name)}" title="Downtime">🕒</button>` : ""}
@@ -539,6 +562,133 @@ function renderHostInventory() {
         </div>`}`;
 }
 
+function svcStateBar(code) {
+  switch (Number(code)) {
+    case 0: return `<span class="state-bar state-bar-ok">OK</span>`;
+    case 1: return `<span class="state-bar state-bar-warn">WARN</span>`;
+    case 2: return `<span class="state-bar state-bar-crit">CRIT</span>`;
+    case 3: return `<span class="state-bar state-bar-unkn">UNKN</span>`;
+    default: return `<span class="state-bar state-bar-pend">PEND</span>`;
+  }
+}
+
+function renderServiceDetail() {
+  const svc = state.serviceDetail;
+  const hostId = (svc && svc.host_id) || state.selectedHostId || "";
+  const hostLabel = (svc && svc.host_display_name) || state.selectedHostName || hostId;
+  const svcName = (svc && svc.service_name) || state.selectedServiceName || "";
+  const toolbar = `
+    <div class="toolbar">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <button class="ghost" data-nav="hosts">← All Hosts</button>
+        ${hostId ? `<button class="ghost" data-open-host="${esc(hostId)}" data-open-host-name="${esc(hostLabel)}">⚙ Services of ${esc(hostLabel)}</button>` : ""}
+        ${hostId ? `<button class="ghost" data-open-inv="${esc(hostId)}" data-open-inv-name="${esc(hostLabel)}">📦 Inventory</button>` : ""}
+        <strong>Service ${esc(svcName)}${hostLabel ? `, ${esc(hostLabel)}` : ""}</strong>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        ${svc && canAck() ? `<button class="ghost" data-ack-host="${esc(svc.host_id)}" data-ack-svc="${esc(svc.service_name)}">✓ Acknowledge</button>` : ""}
+        ${svc && canAck() ? `<button class="ghost" data-dt-host="${esc(svc.host_id)}" data-dt-svc="${esc(svc.service_name)}">🕒 Downtime</button>` : ""}
+        ${hostId && canAck() ? `<button class="primary" data-force-host="${esc(hostId)}">↻ Force Check</button>` : ""}
+      </div>
+    </div>`;
+
+  if (!svc) {
+    return `${toolbar}<div class="empty-box">Service "${esc(svcName)}" tidak ditemukan pada host "${esc(hostId)}".</div>`;
+  }
+
+  const fmtStat = (v, unit) => (v == null ? "-" : `${Number(v).toFixed(2)}${unit ? ` ${esc(unit)}` : ""}`);
+  const rawMetricsText = (svc.metrics && svc.metrics.length)
+    ? svc.metrics.map((m) => `${m.key}=${Number(m.value).toFixed(Math.abs(Number(m.value)) >= 100 ? 0 : 2)}${m.unit || ""}`).join(" • ")
+    : "-";
+  const ranges = ["1h", "4h", "24h", "7d", "30d", "180d"];
+
+  return `
+    ${toolbar}
+    <div class="table-wrap">
+      <table class="svc-detail-table">
+        <tbody>
+          <tr>
+            <th>Host name</th>
+            <td><a href="#" class="host-link" data-open-host="${esc(svc.host_id)}" data-open-host-name="${esc(hostLabel)}"><strong>${esc(hostLabel)}</strong></a> <span class="muted">(${esc(svc.host_id)})</span></td>
+          </tr>
+          <tr>
+            <th>Service name</th>
+            <td><strong>${esc(svc.service_name)}</strong></td>
+          </tr>
+          <tr>
+            <th>Service icons</th>
+            <td style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              ${modeBadge(svc.mode_badge)}
+              ${svc.is_flapping ? `<span class="badge badge-fallback">FLAPPING</span>` : ""}
+              ${svc.is_acknowledged ? `<span class="badge badge-ack">ACK by ${esc(svc.ack_by || "-")}${svc.ack_comment ? `: ${esc(svc.ack_comment)}` : ""}</span>` : ""}
+              ${svc.in_downtime ? `<span class="badge badge-dt">IN DOWNTIME</span>` : ""}
+              ${svc.service_name === "Check_MK_HW_SW_Inventory" ? `<button class="ghost" style="padding:2px 8px;font-size:11px" data-open-inv="${esc(svc.host_id)}" data-open-inv-name="${esc(hostLabel)}">📦 Buka HW/SW Inventory</button>` : ""}
+            </td>
+          </tr>
+          <tr>
+            <th>Service state</th>
+            <td>${svcStateBar(svc.state)}</td>
+          </tr>
+          <tr>
+            <th>State type / Attempt</th>
+            <td>${esc(svc.state_type || "-")} (attempt ${esc(svc.current_attempt)})</td>
+          </tr>
+          <tr>
+            <th>Summary / Output</th>
+            <td>${esc(svc.summary)}</td>
+          </tr>
+          <tr>
+            <th>Service Perf-O-Meter</th>
+            <td><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><div>${perfOMeter(svc.metrics)}</div><span class="muted" style="font-size:11px">${esc(rawMetricsText)}</span></div></td>
+          </tr>
+          <tr>
+            <th>Last checked</th>
+            <td>${esc(svc.last_check_utc)} <span class="muted">(${relAge(svc.last_check_utc)} ago)</span></td>
+          </tr>
+          <tr>
+            <th>Age (Last state change)</th>
+            <td>${esc(svc.last_state_change)} <span class="muted">(${relAge(svc.last_state_change)} ago)</span></td>
+          </tr>
+          <tr>
+            <th>Last source</th>
+            <td>${esc(svc.last_source || "-")}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div style="margin-top:14px">
+      <div class="toolbar">
+        <strong>Service Graphs (${state.serviceDetailMetrics.length})</strong>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          ${ranges.map((r) => `<button class="${state.serviceDetailRange === r ? "primary" : "ghost"}" data-svc-range="${r}">${r}</button>`).join("")}
+        </div>
+      </div>
+      ${state.serviceDetailMetrics.length === 0
+        ? `<div class="empty-box">Service ini tidak mengirimkan metrik time-series.${svc.service_name === "Check_MK_HW_SW_Inventory" ? ` <button class="primary" style="margin-left:8px" data-open-inv="${esc(svc.host_id)}" data-open-inv-name="${esc(hostLabel)}">📦 Lihat HW/SW Inventory</button>` : ""}</div>`
+        : `<div class="svc-graphs-grid">
+            ${state.serviceDetailMetrics.map((entry, idx) => {
+              const d = entry.data;
+              const unit = (d && d.unit) || entry.metric.unit || "";
+              return `
+                <div class="svc-graph-card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+                    <strong>${esc(entry.metric.key)}${unit ? ` (${esc(unit)})` : ""}</strong>
+                    <span class="badge">${esc((d && d.resolution) || state.serviceDetailRange)}</span>
+                  </div>
+                  <canvas class="chart-canvas" data-svc-chart-idx="${idx}" width="920" height="230"></canvas>
+                  <div id="svc-chart-hover-${idx}" class="muted" style="font-size:11px;min-height:15px"></div>
+                  ${d ? `<div class="svc-graph-stats">
+                    <div><span class="muted">Min:</span> <strong>${fmtStat(d.min, unit)}</strong></div>
+                    <div><span class="muted">Avg:</span> <strong>${fmtStat(d.avg, unit)}</strong></div>
+                    <div><span class="muted">Max:</span> <strong>${fmtStat(d.max, unit)}</strong></div>
+                    <div><span class="muted">Last:</span> <strong>${fmtStat(d.last, unit)}</strong></div>
+                  </div>` : `<div class="muted" style="font-size:11px">Gagal memuat data grafik.</div>`}
+                </div>`;
+            }).join("")}
+          </div>`}
+    </div>`;
+}
+
 function renderBody() {
   if (state.loading) return `<div class="empty-box">Memuat data...</div>`;
   if (state.viewError) {
@@ -583,6 +733,9 @@ function renderBody() {
 
     case "host_inventory":
       return renderHostInventory();
+
+    case "service_detail":
+      return renderServiceDetail();
 
     case "branches":
       return `
@@ -834,29 +987,26 @@ function renderGraphDrawer() {
     </div>`;
 }
 
-function drawChart() {
-  const g = state.graphDrawer;
-  if (!g || !g.data) return;
-  const canvas = document.getElementById("metric-canvas");
-  if (!canvas) return;
+function renderChartCanvas(canvas, hoverEl, metricData) {
+  if (!canvas || !metricData) return;
   const ctx = canvas.getContext("2d");
   const w = canvas.width;
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  const pts = g.data.points || [];
+  const pts = metricData.points || [];
   const pad = { l: 48, r: 16, t: 18, b: 26 };
   if (pts.length === 0) {
     ctx.fillStyle = "#93a4b8";
     ctx.font = "13px sans-serif";
-    ctx.fillText("Belum ada data metrik pada rentang ini.", 180, 130);
+    ctx.fillText("Belum ada data metrik pada rentang ini.", 180, 120);
     return;
   }
 
   let yMin = Math.min(...pts.map((p) => p.min));
   let yMax = Math.max(...pts.map((p) => p.max));
-  if (g.data.warn != null) yMax = Math.max(yMax, g.data.warn);
-  if (g.data.crit != null) yMax = Math.max(yMax, g.data.crit);
+  if (metricData.warn != null) yMax = Math.max(yMax, metricData.warn);
+  if (metricData.crit != null) yMax = Math.max(yMax, metricData.crit);
   if (yMax <= yMin) yMax = yMin + 1;
 
   const tMin = pts[0].ts;
@@ -864,7 +1014,6 @@ function drawChart() {
   const px = (ts) => pad.l + ((ts - tMin) / (tMax - tMin)) * (w - pad.l - pad.r);
   const py = (val) => h - pad.b - ((val - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
 
-  // Grid & Y labels
   ctx.strokeStyle = "#2b3848";
   ctx.lineWidth = 1;
   ctx.fillStyle = "#93a4b8";
@@ -879,7 +1028,6 @@ function drawChart() {
     ctx.fillText(val.toFixed(1), 4, y + 3);
   }
 
-  // WARN / CRIT dashed thresholds
   const drawThresh = (val, color, label) => {
     if (val == null) return;
     const y = py(val);
@@ -895,10 +1043,9 @@ function drawChart() {
     ctx.fillText(`${label} ${val}`, pad.l + 4, y - 4);
     ctx.restore();
   };
-  drawThresh(g.data.warn, "#ffd703", "WARN");
-  drawThresh(g.data.crit, "#ff3232", "CRIT");
+  drawThresh(metricData.warn, "#ffd703", "WARN");
+  drawThresh(metricData.crit, "#ff3232", "CRIT");
 
-  // Series line
   ctx.strokeStyle = "#13d389";
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -919,11 +1066,35 @@ function drawChart() {
       const dist = Math.abs(px(p.ts) - xRel);
       if (dist < bestDist) { bestDist = dist; best = p; }
     }
-    const hoverEl = document.getElementById("chart-hover");
     if (hoverEl && best) {
       hoverEl.textContent = `${new Date(best.ts * 1000).toISOString()} — val=${best.val.toFixed(2)} (min=${best.min.toFixed(2)}, max=${best.max.toFixed(2)})`;
     }
   };
+}
+
+function drawChart() {
+  const g = state.graphDrawer;
+  if (!g || !g.data) return;
+  renderChartCanvas(
+    document.getElementById("metric-canvas"),
+    document.getElementById("chart-hover"),
+    g.data,
+  );
+}
+
+function drawServiceDetailCharts() {
+  if (state.view !== "service_detail" || !Array.isArray(state.serviceDetailMetrics)) return;
+  document.querySelectorAll("[data-svc-chart-idx]").forEach((canvas) => {
+    const idx = Number(canvas.getAttribute("data-svc-chart-idx"));
+    const entry = state.serviceDetailMetrics[idx];
+    if (entry && entry.data) {
+      renderChartCanvas(
+        canvas,
+        document.getElementById(`svc-chart-hover-${idx}`),
+        entry.data,
+      );
+    }
+  });
 }
 
 async function openGraph(hostId, serviceName, metricKey, range = "1h") {
@@ -1006,6 +1177,7 @@ function render() {
 
   bindEvents();
   drawChart();
+  drawServiceDetailCharts();
 }
 
 function bindEvents() {
@@ -1043,6 +1215,26 @@ function bindEvents() {
       state.selectedHostId = el.getAttribute("data-open-host");
       state.selectedHostName = el.getAttribute("data-open-host-name") || state.selectedHostId;
       state.view = "host_services";
+      loadViewData(true);
+    };
+  });
+
+  document.querySelectorAll("[data-open-svc-name]").forEach((el) => {
+    el.onclick = (ev) => {
+      ev.preventDefault();
+      state.selectedHostId = el.getAttribute("data-open-svc-host");
+      state.selectedHostName = el.getAttribute("data-open-svc-host-name") || state.selectedHostId;
+      state.selectedServiceName = el.getAttribute("data-open-svc-name");
+      state.serviceDetail = null;
+      state.serviceDetailMetrics = [];
+      state.view = "service_detail";
+      loadViewData(true);
+    };
+  });
+
+  document.querySelectorAll("[data-svc-range]").forEach((b) => {
+    b.onclick = () => {
+      state.serviceDetailRange = b.getAttribute("data-svc-range") || "4h";
       loadViewData(true);
     };
   });

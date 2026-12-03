@@ -487,3 +487,63 @@ table.cmk-table tr:hover td {
 }
 .inv-kv-k { color: var(--text-muted); white-space: nowrap; }
 .inv-kv-v { word-break: break-word; font-weight: 600; }
+
+/* Checkmk-Style Service Detail & Inline Metric Graphs */
+.svc-detail-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.svc-detail-table th {
+  width: 190px;
+  text-align: left;
+  padding: 6px 10px;
+  color: var(--text-muted);
+  font-weight: 600;
+  background: var(--bg-panel-alt);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.svc-detail-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  word-break: break-word;
+}
+.state-bar {
+  display: block;
+  width: 100%;
+  text-align: center;
+  padding: 4px 10px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+.state-bar-ok { background: var(--cmk-ok); color: #062115; }
+.state-bar-warn { background: var(--cmk-warn); color: #261f00; }
+.state-bar-crit { background: var(--cmk-crit); color: #ffffff; }
+.state-bar-unkn { background: var(--cmk-unkn); color: #ffffff; }
+.state-bar-pend { background: var(--cmk-pend); color: #ffffff; }
+.svc-graphs-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-top: 10px;
+}
+.svc-graph-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.svc-graph-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(90px, 1fr));
+  gap: 8px;
+  font-size: 11px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
